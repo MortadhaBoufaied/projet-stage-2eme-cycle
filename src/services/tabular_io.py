@@ -17,6 +17,9 @@ def _date_series(series):
     serial_mask = numeric.between(1, 80000, inclusive='both')
     parsed_serial = pd.to_datetime(numeric, unit='D', origin='1899-12-30', errors='coerce')
     result = parsed_general.where(~serial_mask, parsed_serial)
+    # Numbers such as 20190220.0 are compact dates, not nanosecond timestamps.
+    compact_mask = numeric.between(19000101, 21001231, inclusive='both') & parsed_compact.notna()
+    result = result.where(~compact_mask, parsed_compact)
     return result.fillna(parsed_compact)
 
 

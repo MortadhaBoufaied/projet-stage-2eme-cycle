@@ -22,13 +22,19 @@
       kpi("Expected late amount", fmt.money(s.expected_late_amount), "probability-weighted"));
     clear($("#kpis"), items);
   } else {
-    clear($("#kpis"), kpi(`Projected ${String(s.forecast_mode || "value").toLowerCase()} · ${s.horizon_days} days`, fmt.num(s.projected_total, 0), `${fmt.num(s.projected_daily_mean, 1)} per day`, "brand"),
-      kpi("Change vs recent average", s.projected_change_pct == null ? "—" : `${s.projected_change_pct > 0 ? "+" : ""}${fmt.pct(s.projected_change_pct)}`, null,
+    const many = s.period_word || "days";
+    const signed = (v) => (v == null ? "—" : `${v >= 0 ? "+" : "−"}${fmt.pct(Math.abs(v))}`);
+    const hasAlerts = (a.alerts || []).filter((x) => x.severity !== "INFO").length;
+    clear($("#kpis"),
+      kpi(`Projected ${String(s.forecast_mode || "value").toLowerCase()} · next ${s.horizon_periods || s.horizon_days} ${many}`, fmt.money(s.projected_total),
+        s.projected_lower != null ? `${Math.round((s.interval_level || 0.9) * 100)}% range ${fmt.money(s.projected_lower)} – ${fmt.money(s.projected_upper)}` : null, "brand"),
+      kpi(`vs last ${s.horizon_periods || s.horizon_days} ${many}`, signed(s.projected_change_pct), `recent ${fmt.money(s.recent_total)}`,
         s.projected_change_pct < -0.1 ? "high" : s.projected_change_pct > 0.02 ? "low" : ""),
-      kpi("Fit error (WAPE)", fmt.pct(s.WAPE), `MAE ${fmt.num(s.MAE, 1)}`),
-      kpi("Abnormal periods", fmt.int(s.anomalies), null, s.anomalies ? "med" : ""),
-      kpi("Stock exposure", fmt.int(s.stockout_risks), null, s.stockout_risks ? "high" : ""),
-      kpi("Alerts", fmt.int((a.alerts || []).length), null, (a.alerts || []).length ? "high" : "low"));
+      kpi("vs same period last year", signed(s.yoy_change_pct), s.same_period_last_year != null ? `last year ${fmt.money(s.same_period_last_year)}` : "needs one year of history",
+        s.yoy_change_pct < -0.1 ? "high" : s.yoy_change_pct > 0.02 ? "low" : ""),
+      kpi("Expected error (WAPE)", fmt.pct(s.expected_wape), `on held-out horizons · fit on your data ${fmt.pct(s.WAPE)}`),
+      kpi("Abnormal periods", fmt.int(s.anomalies), `in recent ${many}`, s.anomalies ? "med" : ""),
+      kpi("Alerts", fmt.int(hasAlerts), `${fmt.int(s.series)} series`, hasAlerts ? "high" : "low"));
   }
 
   // Managerial summary
@@ -67,12 +73,24 @@
       { lower: "lower", upper: "upper" });
     draw(); addEventListener("resize", draw); document.addEventListener("themechange", draw);
     visuals.classList.add("wide-left");
+    const outlook = s.series_outlook || [];
+    if (outlook.length > 1) {
+      const t = h("table", { class: "data" });
+      const card = h("section", { class: "card" }, h("h3", { text: `Outlook by ${a.series_column || "series"}` }),
+        h("p", { class: "muted small", text: `Projected total for the next ${s.horizon_periods} ${s.period_word || "periods"} compared with the last ${s.horizon_periods}.` }),
+        h("div", { class: "table-wrap" }, t));
+      visuals.after(card);
+      table(t, [{ key: "series", label: a.series_column || "Series" }, { key: "projected", label: "Projected", class: "num", render: (r) => fmt.money(r.projected) },
+        { key: "recent", label: "Recent", class: "num", render: (r) => fmt.money(r.recent) },
+        { key: "change_pct", label: "Change", class: "num", render: (r) => (r.change_pct == null ? "—" : badge(`${r.change_pct >= 0 ? "+" : "−"}${fmt.pct(Math.abs(r.change_pct))}`, r.change_pct <= -0.15 ? "HIGH" : r.change_pct < -0.05 ? "MEDIUM" : "LOW")) }],
+        outlook);
+    }
   }
 
   if (a.alerts && a.alerts.length) {
     $("#alerts-card").hidden = false;
-    table($("#alerts"), [{ key: "severity", label: "Severity", render: (r) => badge(r.severity) }, { key: "type", label: "Type" },
-      { key: "period", label: "Period" }, { key: "reason", label: "Reason" }, { key: "recommended_action", label: "Recommended action" }], a.alerts.slice(0, 200));
+    table($("#alerts"), [{ key: "severity", label: "Severity", render: (r) => badge(r.severity, r.severity === "INFO" ? "info" : r.severity) }, { key: "type", label: "Type" },
+      { key: "series", label: "Series" }, { key: "period", label: "Period" }, { key: "reason", label: "Reason" }, { key: "recommended_action", label: "Recommended action" }], a.alerts.slice(0, 200));
   }
 
   // Filters
@@ -89,9 +107,11 @@
   } else {
     const period = h("select", null, [["", "History and forecast"], ["history", "History only"], ["future", "Forecast only"]].map(([v, t]) => h("option", { value: v, text: t })));
     const anomalies = h("input", { type: "checkbox" });
-    const store = (a.facets.store_id || []).length ? h("select", { multiple: true, size: 3 }, a.facets.store_id.map((v) => h("option", { value: v, text: v }))) : null;
-    parts.push(h("label", null, "Period", period), store ? h("label", null, "Stores", store) : null, h("label", { class: "inline" }, anomalies, "Anomalies only"));
-    state.read = () => ({ period: period.value, anomalies_only: anomalies.checked || undefined, store: store ? Array.from(store.selectedOptions).map((o) => o.value) : [] });
+    const seriesCol = a.series_column;
+    const values = seriesCol ? a.facets[seriesCol] || [] : [];
+    const store = values.length > 1 ? h("select", { "aria-label": seriesCol }, h("option", { value: "", text: `All (${values.length})` }), values.map((v) => h("option", { value: v, text: v }))) : null;
+    parts.push(h("label", null, "Period", period), store ? h("label", null, seriesCol, store) : null, h("label", { class: "inline" }, anomalies, "Anomalies only"));
+    state.read = () => ({ period: period.value, anomalies_only: anomalies.checked || undefined, store: store && store.value ? [store.value] : [], series_col: seriesCol || undefined });
   }
   clear($("#filters"), parts);
   let timer;
@@ -102,7 +122,7 @@
     return { search: search.value, field: field.value, ...state.read(), sort: state.sort && state.sort.key, desc: state.sort ? state.sort.desc : undefined };
   }
 
-  const NUMERIC = /score|amount|value|units|residual|forecast|lag_|inventory|price|ratio|count|days/i;
+  const NUMERIC = /score|amount|value|units|residual|forecast|revenue|sales|deviation|distance|lag_|inventory|price|ratio|count|days/i;
   async function loadRows() {
     try {
       const page = await api(`/api/analyses/${id}/rows`, { params: { ...params(), offset: state.offset, limit: state.limit } });

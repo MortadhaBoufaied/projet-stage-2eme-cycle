@@ -62,38 +62,59 @@ def payment_risk_narrative(summary: dict[str, Any]) -> dict[str, Any]:
 
 
 def forecast_narrative(summary: dict[str, Any], alerts: list[dict[str, Any]]) -> dict[str, Any]:
-    mode = summary.get("forecast_mode", "Demand")
+    mode = summary.get("forecast_mode", "Revenue")
+    many = summary.get("period_word", "days")
+    horizon = summary.get("horizon_periods") or summary.get("horizon_days", 0)
     change = summary.get("projected_change_pct")
-    wape = summary.get("WAPE")
+    yoy = summary.get("yoy_change_pct")
+    expected = summary.get("expected_wape")
     observations = []
+    if summary.get("projected_total") is not None:
+        band = ""
+        if summary.get("projected_lower") is not None:
+            band = (f" (likely range {_money(summary['projected_lower'])} – {_money(summary['projected_upper'])}, "
+                    f"{int(summary.get('interval_level', 0.9) * 100)}% interval)")
+        observations.append(f"Projected {mode.lower()} for the next {horizon} {many}: {_money(summary['projected_total'])}{band}.")
     if change is not None:
-        direction = "increase" if change > 0.02 else "decline" if change < -0.02 else "remain stable"
-        verb = "remain stable" if direction == "remain stable" else f"{direction} by {_pct(abs(change))}"
-        observations.append(
-            f"{mode} is projected to {verb} over the next {summary.get('horizon_days', 0)} days compared with the "
-            f"recent daily average.")
-    if wape is not None:
-        quality = "good" if wape <= 0.2 else "acceptable" if wape <= 0.35 else "weak"
-        observations.append(f"Fit on the uploaded history is {quality} (WAPE {_pct(wape)}).")
-    observations.append(f"{summary.get('anomalies', 0)} abnormal period(s) and {summary.get('stockout_risks', 0)} "
-                        f"stock-exposure signal(s) were detected.")
+        direction = "up" if change > 0.02 else "down" if change < -0.02 else "flat"
+        observations.append(f"That is {direction} {_pct(abs(change))} versus the last {horizon} {many}" +
+                            (f", and {'+' if yoy >= 0 else '−'}{_pct(abs(yoy))} versus the same period last year." if yoy is not None else "."))
+    outlook = [o for o in summary.get("series_outlook", []) if o.get("change_pct") is not None]
+    if len(outlook) > 1:
+        weakest, strongest = outlook[0], outlook[-1]
+        observations.append(f"Weakest outlook: {weakest['series']} ({weakest['change_pct']:+.1%}); strongest: "
+                            f"{strongest['series']} ({strongest['change_pct']:+.1%}).")
+    if expected is not None:
+        quality = "high" if expected <= 0.15 else "moderate" if expected <= 0.3 else "low"
+        observations.append(f"Expected accuracy is {quality}: the model's error on held-out {summary.get('frequency', '')} "
+                            f"periods was {_pct(expected)} (WAPE), measured over full multi-period horizons.")
+    if summary.get("assumed_inputs"):
+        observations.append(f"{summary['assumed_inputs']} future period(s) had no planned inputs (e.g. promotions, openings); "
+                            "last season's pattern was assumed. Upload planned rows to sharpen the forecast.")
     drivers = [d["label"] for d in summary.get("top_drivers", [])[:3]]
     if drivers:
         observations.append("The forecast is most sensitive to: " + ", ".join(drivers) + ".")
     actions = []
-    critical = [a for a in alerts if a.get("severity") in {"CRITICAL", "HIGH"}]
-    if change is not None and change < -0.1:
-        actions.append("Prepare a mitigation plan for the projected decline: review pricing, promotions and pipeline.")
-    if summary.get("stockout_risks"):
-        actions.append("Review replenishment for items flagged with stock exposure.")
+    if change is not None and change <= -0.10:
+        actions.append("Prepare a mitigation plan for the projected decline: review promotions, pricing and opening hours.")
+    declining = [o["series"] for o in outlook if o["change_pct"] <= -0.15]
+    if declining:
+        actions.append("Investigate the units with the weakest outlook first: " + ", ".join(declining[:5]) + ".")
     if summary.get("anomalies"):
-        actions.append("Investigate abnormal periods for data errors, one-off events or emerging trends.")
-    if wape is not None and wape > 0.35:
-        actions.append("Treat projections with caution; retrain with longer history or additional drivers.")
+        actions.append(f"Review the {summary['anomalies']} recent abnormal period(s) for data errors or one-off events.")
+    if change is not None and change > 0.10:
+        actions.append("Plan staffing, stock and cash for the projected increase.")
+    if expected is not None and expected > 0.3:
+        actions.append("Treat projections with caution; retrain with longer history or more planned drivers.")
     if not actions:
-        actions.append("No alert triggered; keep monitoring actuals against the forecast weekly.")
-    headline = (f"{len(critical)} high-priority alert(s) need attention." if critical
-                else f"{mode} outlook: no high-priority alerts.")
+        actions.append("No alert triggered; compare actuals with the forecast weekly and re-run when new data arrives.")
+    critical = [a for a in alerts if a.get("severity") in {"CRITICAL", "HIGH"}]
+    if critical:
+        headline = f"{len(critical)} high-priority alert(s) on the {mode.lower()} outlook."
+    elif change is not None:
+        headline = f"{mode} outlook: {'+' if change >= 0 else '−'}{_pct(abs(change))} over the next {horizon} {many}."
+    else:
+        headline = f"{mode} outlook for the next {horizon} {many}."
     return {
         "generator": "deterministic",
         "headline": headline,

@@ -105,6 +105,7 @@ input[type=radio] { min-height: 0; margin: 0; accent-color: var(--brand); }
 .callout.warn { background: var(--med-soft); color: var(--text); border-left: 3px solid var(--med); margin-top: 10px; }
 input[type=checkbox] { min-height: 0; width: 16px; height: 16px; accent-color: var(--brand); }
 input[type=number] { width: 90px; }
+.label-like { display: block; font-weight: 560; font-size: 13px; margin-bottom: 6px; }
 .hint { font-weight: 400; color: var(--faint); font-size: 12px; }
 .form-error { color: var(--high); min-height: 1.2em; font-size: 13px; margin: 0 0 10px; }
 .segmented { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 3px; gap: 2px; margin-bottom: 14px; flex-wrap: wrap; }

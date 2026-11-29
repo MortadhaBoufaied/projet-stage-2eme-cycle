@@ -15,41 +15,47 @@ The backend is a **FastAPI** REST API (`/api`, documented at `/api/docs`). The i
 python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: . .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env          # then change ADMIN_PASSWORD (and JWT_SECRET in production)
+cp .env.example .env                  # set ADMIN_EMAIL / ADMIN_PASSWORD (and JWT_SECRET in production)
+python -m src.api.cli seed-demo       # trains both agents on the bundled real data (~3 min, once)
 uvicorn src.api.main:app --reload
 ```
 
-Open http://127.0.0.1:8000. On Windows, `RUN_PROJECT.bat` does all of this; on Linux/macOS use `./run.sh`.
+Open http://127.0.0.1:8000. On Windows, double-click `RUN_PROJECT.bat`; on Linux/macOS run `./run.sh`. Both do all of the above, and they skip training when models are already active.
 
-With Docker:
+Docker: `cp .env.example .env && docker compose up --build`, then `docker compose exec app python -m src.api.cli seed-demo`.
 
-```bash
-cp .env.example .env
-docker compose up --build
-```
+### Accounts
 
-All runtime data lives in the `finance_storage` volume, so it survives rebuilds.
+| Role | Login | Where it comes from |
+|---|---|---|
+| Administrator | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `.env`; created at startup, and its password is re-synced if you change it |
+| Company "Atlas Distribution" | `finance@atlas.demo` / `AtlasDemo2026` | `DEMO_COMPANIES` in `.env`; already has one analysis per agent |
+| Company "Carthage Retail" | `cfo@carthage.demo` / `CarthageDemo2026` | `DEMO_COMPANIES`; empty workspace, so you can try uploads |
 
-## Using it
+Companies can also sign up from the login page.
 
-**Administrator** (the account from `ADMIN_EMAIL` / `ADMIN_PASSWORD`):
+### Try the agents as a company
 
-1. **Training & evaluation**: choose an agent and upload historical data (CSV/XLSX, at least 100 rows).
-2. Review the detected column roles: pick the target, tick the features, and optionally describe columns (the descriptions are saved with the model).
-3. Pick algorithms and start training. It runs in the background with a live progress bar.
-4. Compare the models on the validation split, check the untouched test split, then save and activate.
-5. **Model registry**: activate, archive or delete versions and inspect each one's input contract. **Companies**, **All analyses** and **Audit log** give you oversight.
+1. Sign in as `cfo@carthage.demo`.
+2. **Payment risk agent**: upload `data/demo/payment_risk_company_invoices.csv` (650 open invoices from Feb 2020, plus customer history). You can compare the result with `data/demo/payment_risk_ground_truth.csv`.
+3. **Forecast agent**: upload `data/demo/revenue_company_history.csv` (12 stores; the file also contains the planned promotions and opening days for the next weeks). For a check against reality, upload `data/demo/revenue_backtest_june_history.csv` with a 31-day horizon and compare with `data/demo/revenue_july_2015_actuals.csv`.
 
-`data/training/payments_risk_train.csv` is a ready-made payment-risk training set.
+### Administrator
 
-**Company users** create a workspace from the sign-up page, then:
+**Training & evaluation** takes you through five steps: upload → review column roles (for forecasts: date column, series identifiers, inputs known in advance) → choose algorithms → background training with live progress → compare on validation, check the untouched test window, then save and activate. The **Model registry**, **Companies**, **All analyses** and **Audit log** pages give you oversight.
 
-1. Open an agent and download the empty template for the active model.
-2. Upload a file. For payment risk you can also type a customer's history into the table instead: mark paid invoices *History* and the invoice to assess *Current*.
-3. The results page shows the KPIs, the managerial summary, charts and portfolio drivers, plus a searchable, sortable, filterable table. Click a row to see why it got its score.
-4. Export the filtered rows to CSV or Excel (the Excel file also has summary and recommendation sheets), or download the JSON report.
+## Data and measured results
 
-Companies only ever see their own analyses.
+All training and demo data are real, and the splits are chronological (see `data/README.md`).
+
+| Agent | Data | Best model | Held-out test | Simple baseline | Unseen demo period |
+|---|---|---|---|---|---|
+| Payment risk | HighRadius AR invoices, 36,799 (2019 – Jan 2020) | Random Forest, calibrated | PR-AUC **0.80**, ROC-AUC **0.84** | customer's past late rate: PR-AUC 0.70 | Feb 2020, 650 invoices: ROC-AUC **0.90**, predicted late rate 46.5% vs actual 47.5%; 93% of HIGH invoices were paid late vs 10% of LOW |
+| Revenue forecast | Rossmann, 80 stores × 911 days | Extra Trees / XGBoost | WAPE **9 %** over 28-day recursive horizons | seasonal naive: WAPE 31 % | July 2015, 12 stores: WAPE **8.7 %**, monthly total within 0.4 % |
+
+## Database choice
+
+**SQLite** is the default and the recommended option here. The application runs on one server, with one process writing at a time, and SQLite in WAL mode handles concurrent readers well with nothing to install or administer. The file is `storage/platform.db`, so backing up the `storage/` folder captures users, models and analyses together. Large objects (models, result tables) stay on disk; the database holds metadata, ownership, integrity hashes and the audit log. To run several app servers, switch to **PostgreSQL** with `DATABASE_URL`. The code uses SQLAlchemy, so no other change is needed.
 
 ## Architecture
 
@@ -111,11 +117,9 @@ This imports users and companies from `data/platform.db` (existing passwords kee
 
 ## Experimental protocol
 
-- **Payment risk**: 70/15/15 split, chronological when reliable posting dates exist, stratified otherwise. Customer-history features use only outcomes known before each invoice date. The model is chosen on validation (composite of PR-AUC, ROC-AUC, F1, recall, precision, balanced accuracy and MCC). Test metrics are reported separately.
-- **Forecast**: chronological 70/15/15 split with lag and calendar features, selected on validation WAPE, RMSE, MAE and R².
-- **Explainability**: per-record drivers come from baseline substitution: each input is replaced by its typical value and the change in predicted probability is measured. Portfolio drivers are the average of these per-record effects, and forecast sensitivity is measured the same way.
-
-See `docs/` for the full technical and experimental report.
+- **Payment risk**: invoices are split 70/15/15 by posting date. Customer-history features use only outcomes cleared before each invoice's date. Invoice-timing features (payment window, weekday and month of the posting and due dates) are known at issue time. Probabilities are isotonic-calibrated, with no class re-weighting, so "expected late amount" is meaningful. Models are selected on validation (PR-AUC, ROC-AUC, MCC, F1, Brier) and compared with the rule "customer's past late rate". Test metrics are reported separately.
+- **Forecast**: a generic engine for any target, date column and series identifiers, at daily, weekly or monthly frequency. Its features are past values of the target (lags, rolling means), the calendar, and only the inputs the admin marks as known in advance. Inputs that reproduce the target are rejected as leakage. Evaluation is a *recursive multi-period back-test*: from many origins in the validation and test windows, the whole horizon is forecast without seeing any actual value inside it, and the result is compared with a seasonal-naive baseline. Prediction intervals (90%) come from the back-test errors at each horizon step, with a separate interval for horizon totals. The selected model is then refitted on the full history.
+- **Explainability**: per-record drivers come from baseline substitution, i.e. the change in prediction when an input is set to its typical value. Portfolio drivers and forecast sensitivity aggregate those changes.
 
 ## Optional local SLM
 
@@ -133,7 +137,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-`tests/test_api.py` covers the API end to end: auth, CSRF, lockout, token revocation, training jobs, the registry, model integrity, both agents, filtering and exports, tenant isolation and company suspension.
+`tests/test_api.py` covers the API end to end (auth, CSRF, lockout, token revocation, training jobs, registry, model integrity, both agents, filtering and exports, tenant isolation, suspension). `tests/test_forecasting_engine.py` covers the forecasting engine (leakage guard, recursion, intervals, planned inputs).
 
 ## Limitations
 

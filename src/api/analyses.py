@@ -82,7 +82,7 @@ def delete_analysis(db: Session, analysis: Analysis) -> None:
 
 def filter_frame(frame: pd.DataFrame, *, search: str | None = None, field: str | None = None,
                  tiers: list[str] | None = None, min_score: float | None = None, max_score: float | None = None,
-                 stores: list[str] | None = None, categories: list[str] | None = None,
+                 stores: list[str] | None = None, categories: list[str] | None = None, series_col: str | None = None,
                  anomalies_only: bool = False, period: str | None = None, sort: str | None = None,
                  descending: bool = True) -> pd.DataFrame:
     out = frame
@@ -91,8 +91,9 @@ def filter_frame(frame: pd.DataFrame, *, search: str | None = None, field: str |
     if "risk_score" in out and (min_score is not None or max_score is not None):
         out = out[out["risk_score"].between(min_score if min_score is not None else 0.0,
                                             max_score if max_score is not None else 1.0)]
-    if stores and "store_id" in out:
-        out = out[out["store_id"].astype(str).isin(stores)]
+    series_col = series_col if series_col in out.columns else ("store_id" if "store_id" in out.columns else None)
+    if stores and series_col:
+        out = out[out[series_col].astype(str).isin(stores)]
     if categories and "category" in out:
         out = out[out["category"].astype(str).isin(categories)]
     if anomalies_only and "is_anomaly" in out:
@@ -141,18 +142,19 @@ def forecast_series(frame: pd.DataFrame, target: str) -> dict[str, Any]:
     data = data.dropna(subset=["date"])
     future = data["is_future"].fillna(False).astype(bool) if "is_future" in data else pd.Series(False, index=data.index)
     actual_col = target if target in data.columns else "units_sold"
-    hist = data[~future].groupby("date").agg(actual=(actual_col, "sum"), fitted=("forecast_value", "sum"))
+    hist = data[~future].groupby("date").agg(actual=(actual_col, "sum"), fitted=("forecast_value", "sum")).tail(180)
     points = [{"date": d.strftime("%Y-%m-%d"), "actual": json_safe(r.actual), "fitted": json_safe(r.fitted)}
               for d, r in hist.iterrows()]
     if future.any():
-        agg = {"forecast": ("forecast_value", "sum")}
-        if "forecast_lower" in data:
-            agg.update(lower=("forecast_lower", "sum"), upper=("forecast_upper", "sum"))
-        fut = data[future].groupby("date").agg(**agg)
-        for d, r in fut.iterrows():
+        fut = data[future].copy()
+        # Band for the total: combine per-series half-widths as if errors were independent.
+        fut["_lo2"] = (fut["forecast_value"] - fut.get("forecast_lower", fut["forecast_value"])) ** 2
+        fut["_hi2"] = (fut.get("forecast_upper", fut["forecast_value"]) - fut["forecast_value"]) ** 2
+        grouped = fut.groupby("date").agg(forecast=("forecast_value", "sum"), lo2=("_lo2", "sum"), hi2=("_hi2", "sum"))
+        for d, r in grouped.iterrows():
             points.append({"date": d.strftime("%Y-%m-%d"), "forecast": json_safe(r.forecast),
-                           "lower": json_safe(getattr(r, "lower", None)), "upper": json_safe(getattr(r, "upper", None))})
-    return {"points": points[-730:]}
+                           "lower": json_safe(max(0.0, r.forecast - r.lo2 ** 0.5)), "upper": json_safe(r.forecast + r.hi2 ** 0.5)})
+    return {"points": points[-400:]}
 
 
 def risk_distribution(frame: pd.DataFrame, bins: int = 10) -> list[dict]:

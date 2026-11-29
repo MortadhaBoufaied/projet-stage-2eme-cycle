@@ -113,11 +113,14 @@ def start_job(body: TrainIn, request: Request, principal: Principal = Depends(re
               db: Session = Depends(get_db)):
     upload = db.get(TrainingUpload, body.upload_id) or _404("Upload")
     columns = {c["name"] for c in upload.schema.get("columns", [])}
-    unknown = [c for c in [body.target, *body.features] if c not in columns]
+    unknown = [c for c in [body.target, *body.features, *body.series_columns, *([body.date_column] if body.date_column else [])]
+               if c not in columns]
     if unknown:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown column(s): " + ", ".join(unknown))
     if body.target in body.features:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The target column cannot also be a feature.")
+    if upload.task == "forecast" and not (body.date_column or upload.schema.get("date_column")):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Select the date column.")
     bad = [a for a in body.algorithms if a not in ALGORITHMS[upload.task]]
     if bad:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unsupported algorithm(s): " + ", ".join(bad))
@@ -127,7 +130,8 @@ def start_job(body: TrainIn, request: Request, principal: Principal = Depends(re
     meanings = {k: v.strip() for k, v in body.column_meanings.items() if k in columns and v.strip()}
     job = TrainingJob(task=upload.task, upload_id=upload.id, status="queued", message="Queued",
                       params={"target": body.target, "features": list(dict.fromkeys(body.features)),
-                              "algorithms": list(dict.fromkeys(body.algorithms)), "column_meanings": meanings},
+                              "algorithms": list(dict.fromkeys(body.algorithms)), "column_meanings": meanings,
+                              "date_column": body.date_column, "series_columns": list(dict.fromkeys(body.series_columns))},
                       created_by=principal.user.email)
     db.add(job)
     db.commit()

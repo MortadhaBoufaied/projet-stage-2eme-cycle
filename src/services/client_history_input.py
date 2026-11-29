@@ -1,7 +1,7 @@
 from __future__ import annotations
 import re
 import pandas as pd
-from src.services.customer_history import HISTORY_FEATURES, enrich_current, prepare_reference
+from src.services.customer_history import HISTORY_FEATURES, enrich_current, prepare_reference, TIMING_FEATURES
 
 RECORD_TYPE = "record_type"
 HISTORY = "History"
@@ -82,7 +82,7 @@ def prepare_history_assessment(frame, model_features):
     history = data.loc[kinds.eq("history")].copy()
     if current.empty:
         raise ValueError("Mark at least one row as Current. Current rows are the invoices to assess.")
-    required = [feature for feature in model_features if feature not in HISTORY_FEATURES]
+    required = [feature for feature in model_features if feature not in HISTORY_FEATURES and feature not in TIMING_FEATURES]
     missing_columns = [feature for feature in required if feature not in current.columns]
     if missing_columns:
         raise ValueError("Missing current-invoice columns: " + ", ".join(missing_columns))

@@ -3,11 +3,11 @@
   const { $, $$, h, clear, api, fmt, badge, table, toast, errorText, dropzone } = App;
   const HINTS = {
     payment_risk: "Invoice history with a late-payment outcome (e.g. is_late, or clear_date with due_in_date). Customer-history features are built automatically without leakage.",
-    forecast: "Daily sales history with date, store_id, product_id and units_sold. Lags and calendar features are added automatically; the split is chronological.",
+    forecast: "Revenue, cash-flow or demand history: a date column, optional series identifiers (store, product, business unit) and a numeric target. Daily, weekly or monthly data. Past values, calendar and the inputs you mark as known in advance become the model's features.",
   };
   const KEY_METRICS = {
-    payment_risk: ["PR-AUC", "ROC-AUC", "F1", "Recall", "Precision", "Balanced Accuracy", "MCC"],
-    forecast: ["WAPE", "MAE", "RMSE", "R2", "MAPE"],
+    payment_risk: ["PR-AUC", "ROC-AUC", "Brier", "Baseline PR-AUC", "F1", "Recall", "Precision"],
+    forecast: ["WAPE", "Naive WAPE", "Skill vs naive", "Bias", "One-step WAPE", "RMSE", "R2"],
   };
   const state = { task: "payment_risk", upload: null, job: null, selected: 0, algorithms: {}, meanings: {} };
 
@@ -83,27 +83,52 @@
     clear(target, h("option", { value: "", text: "Select the target column…" }),
       columns.map((c) => h("option", { value: c.name, text: c.name, selected: c.name === schema.suggested_target })));
     $("#schema-generator").textContent = `Roles suggested by the ${schema.generator || "analyzer"}. Review before training.`;
-    const req = schema.forecast_requirements;
-    $("#target-help").textContent = req && req.missing.length ? `Missing required forecast columns: ${req.missing.join(", ")}` :
-      state.task === "payment_risk" ? "Binary outcome (0/1). If due and clearing dates exist, lateness is derived from them." : "Numeric quantity to forecast.";
+    $("#target-help").textContent = state.upload.task === "payment_risk"
+      ? "Binary outcome (0/1). If due and clearing dates exist, lateness is derived from them."
+      : "Numeric value to forecast (revenue, cash inflow, net cash-flow, units…).";
     const features = new Set(schema.suggested_features || []);
+    const forecast = state.upload.task === "forecast";
+    const roles = $("#forecast-roles");
+    roles.classList.toggle("hidden", !forecast);
+    $("#feature-head").textContent = forecast ? "Known in advance" : "Use";
+    if (forecast) {
+      const dateSel = $("#date-column");
+      clear(dateSel, columns.map((c) => h("option", { value: c.name, text: c.name, selected: c.name === schema.date_column })));
+      const series = new Set(schema.series_columns || []);
+      const candidates = schema.series_candidates || columns.map((c) => c.name);
+      clear($("#series-columns"), candidates.map((name) => h("label", null,
+        h("input", { type: "checkbox", value: name, checked: series.has(name), class: "series-col" }), name)));
+      $("#forecast-note").textContent = `Detected ${schema.frequency || "unknown"} data. Tick only inputs you will also know for future periods ` +
+        "(planned promotions, opening days, holidays, store attributes)." +
+        ((schema.not_known_in_advance || []).length ? ` Left unticked because they are usually not known in advance: ${schema.not_known_in_advance.join(", ")}.` : "");
+      $$(".series-col").forEach((b) => b.addEventListener("change", syncTarget));
+      dateSel.onchange = syncTarget;
+    }
     const body = $("#columns-table tbody");
     clear(body, columns.map((c) => h("tr", { dataset: { column: c.name } },
       h("td", null, h("input", { type: "checkbox", class: "feature", checked: features.has(c.name), "aria-label": `Use ${c.name} as feature` })),
       h("td", null, h("strong", { text: c.name })), h("td", { text: c.dtype }),
-      h("td", { class: c.suggested_role === "target" ? "role-target" : "", text: c.suggested_role }),
+      h("td", { class: c.suggested_role === "target" ? "role-target" : /not known/.test(c.suggested_role) ? "faint" : "", text: c.suggested_role }),
       h("td", { class: "num", text: fmt.int(c.missing_count) }),
       h("td", { class: "trunc", text: (c.sample_values || []).slice(0, 3).join(", ") }),
       h("td", null, h("input", { class: "meaning", placeholder: "e.g. invoice amount in EUR", value: state.meanings[c.name] || "" })))));
     syncTarget();
   }
 
+  function reservedColumns() {
+    const out = new Set([$("#target").value]);
+    if (state.upload && state.upload.task === "forecast") {
+      out.add($("#date-column").value);
+      $$(".series-col:checked").forEach((b) => out.add(b.value));
+    }
+    return out;
+  }
   function syncTarget() {
-    const target = $("#target").value;
+    const reserved = reservedColumns();
     $$("#columns-table tbody tr").forEach((tr) => {
       const box = tr.querySelector(".feature");
-      const isTarget = tr.dataset.column === target;
-      box.disabled = isTarget; if (isTarget) box.checked = false;
+      const taken = reserved.has(tr.dataset.column);
+      box.disabled = taken; if (taken) box.checked = false;
     });
   }
   $("#target").addEventListener("change", syncTarget);
@@ -125,7 +150,7 @@
 
   $("#to-train").addEventListener("click", () => {
     if (!$("#target").value) { toast("Select a target column.", "error"); return; }
-    if (!$$("#columns-table .feature:checked").length) { toast("Select at least one feature.", "error"); return; }
+    if (state.upload.task !== "forecast" && !$$("#columns-table .feature:checked").length) { toast("Select at least one feature.", "error"); return; }
     collectMeanings(); renderAlgorithms(); goto(3);
   });
 
@@ -141,6 +166,10 @@
     if (!algorithms.length) { toast("Select at least one algorithm.", "error"); return; }
     const body = { upload_id: state.upload.id, target: $("#target").value, algorithms, column_meanings: state.meanings,
       features: $$("#columns-table tbody tr").filter((tr) => tr.querySelector(".feature").checked).map((tr) => tr.dataset.column) };
+    if (state.upload.task === "forecast") {
+      body.date_column = $("#date-column").value;
+      body.series_columns = $$(".series-col:checked").map((b) => b.value);
+    }
     try {
       $("#start").disabled = true;
       const job = await api("/api/training/jobs", { method: "POST", body });
@@ -182,7 +211,7 @@
 
   function renderComparison(job) {
     const task = job.task; const runs = job.result.runs; const keys = KEY_METRICS[task];
-    const fmtMetric = (k, v) => (k === "WAPE" || k === "MAPE" ? fmt.pct(v) : fmt.num(v, 3));
+    const fmtMetric = (k, v) => (/WAPE|MAPE|Skill|Bias/.test(k) ? fmt.pct(v) : fmt.num(v, 3));
     table($("#comparison"), [
       { key: "pick", label: "", render: (r) => h("input", { type: "radio", name: "run", checked: r.index === state.selected, "aria-label": `Select ${r.algorithm}`,
         onchange: () => { state.selected = r.index; renderComparison(job); } }) },
@@ -195,8 +224,10 @@
     clear($("#feature-info"),
       h("p", null, h("strong", { text: `${(run.features || []).length} model inputs: ` }), (run.features || []).join(", ")),
       removed.length ? h("p", { class: "muted" }, h("strong", { text: "Excluded automatically: " }), removed.map(([c, why]) => `${c} (${why})`).join(", ")) : null,
-      run.split ? h("p", { class: "muted", text: `Split (${run.split.method}): ${fmt.int(run.split.train)} train · ${fmt.int(run.split.validation)} validation · ${fmt.int(run.split.test)} test` }) : null,
-      run.target_source ? h("p", { class: "muted", text: `Target: ${run.target} — ${run.target_source}` }) : null);
+      run.split ? h("p", { class: "muted", text: `Split (${run.split.method}): ${fmt.int(run.split.train)} train · ${fmt.int(run.split.validation)} validation · ${fmt.int(run.split.test)} test` +
+        (run.split.train_end ? ` (train to ${run.split.train_end}, validation to ${run.split.validation_end}, test to ${run.split.test_end})` : "") }) : null,
+      run.target_source ? h("p", { class: "muted", text: `Target: ${run.target} — ${run.target_source}` }) : null,
+      run.forecast_spec ? h("p", { class: "muted", text: `Forecast horizon evaluated: ${run.forecast_spec.horizon} periods; lags used: ${run.forecast_spec.lags.join(", ")}. Production model refitted on all history.` }) : null);
   }
 
   $("#save").addEventListener("click", async () => {

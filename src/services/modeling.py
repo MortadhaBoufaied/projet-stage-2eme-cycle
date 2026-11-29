@@ -1,5 +1,6 @@
 import numpy as np,pandas as pd
 from sklearn.model_selection import train_test_split
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder,StandardScaler
 from sklearn.impute import SimpleImputer
@@ -10,26 +11,43 @@ from xgboost import XGBClassifier,XGBRegressor
 from .schemas import CREDIT_FIELDS,CREDIT_TARGET,FORECAST_FIELDS
 from .metrics import classification,regression
 import warnings
-from src.services.customer_history import HISTORY_FEATURES, enrich_training_history, add_date_features
+from src.services.customer_history import HISTORY_FEATURES, TIMING_FEATURES, add_invoice_timing, enrich_training_history, add_date_features
 RS=42
 def _credit_est(name):
-    # Balanced fast defaults. Every label maps to its real estimator.
+    """Classifier for one algorithm, wrapped in isotonic calibration.
+
+    No class re-weighting: weighting inflates probabilities, while calibrated
+    probabilities make 'expected late amount' and the risk tiers meaningful.
+    """
     if name == 'Logistic Regression':
-        model = LogisticRegression(max_iter=600, class_weight='balanced', solver='liblinear', random_state=RS)
-        return Pipeline([('imp', SimpleImputer(strategy='median')), ('scale', StandardScaler()), ('model', model)])
-    if name == 'Random Forest':
-        model = RandomForestClassifier(n_estimators=140, max_depth=18, min_samples_leaf=2, class_weight='balanced', n_jobs=-1, random_state=RS)
-    elif name == 'Extra Trees':
-        model = ExtraTreesClassifier(n_estimators=140, max_depth=22, min_samples_leaf=2, class_weight='balanced', n_jobs=-1, random_state=RS)
-    elif name == 'Hist Gradient Boosting':
-        model = HistGradientBoostingClassifier(max_iter=140, learning_rate=.07, max_depth=7, random_state=RS)
-    elif name == 'Gradient Boosting':
-        model = GradientBoostingClassifier(n_estimators=120, learning_rate=.06, max_depth=3, random_state=RS)
-    elif name == 'XGBoost':
-        model = XGBClassifier(n_estimators=180, max_depth=4, learning_rate=.06, subsample=.85, colsample_bytree=.85, tree_method='hist', eval_metric='aucpr', n_jobs=-1, random_state=RS)
+        base = Pipeline([('imp', SimpleImputer(strategy='median')), ('scale', StandardScaler()),
+                         ('model', LogisticRegression(max_iter=1000, C=0.5, solver='lbfgs', random_state=RS))])
     else:
-        raise ValueError(f'Unsupported credit algorithm: {name}')
-    return Pipeline([('imp', SimpleImputer(strategy='median')), ('model', model)])
+        if name == 'Random Forest':
+            model = RandomForestClassifier(n_estimators=200, max_depth=18, min_samples_leaf=3, n_jobs=-1, random_state=RS)
+        elif name == 'Extra Trees':
+            model = ExtraTreesClassifier(n_estimators=200, max_depth=22, min_samples_leaf=3, n_jobs=-1, random_state=RS)
+        elif name == 'Hist Gradient Boosting':
+            model = HistGradientBoostingClassifier(max_iter=250, learning_rate=.06, max_leaf_nodes=31, l2_regularization=1.0, random_state=RS)
+        elif name == 'Gradient Boosting':
+            model = GradientBoostingClassifier(n_estimators=200, learning_rate=.06, max_depth=3, subsample=.85, random_state=RS)
+        elif name == 'XGBoost':
+            model = XGBClassifier(n_estimators=350, max_depth=5, learning_rate=.05, subsample=.85, colsample_bytree=.85, tree_method='hist', eval_metric='logloss', n_jobs=-1, random_state=RS)
+        else:
+            raise ValueError(f'Unsupported credit algorithm: {name}')
+        base = Pipeline([('imp', SimpleImputer(strategy='median')), ('model', model)])
+    return CalibratedClassifierCV(base, method='isotonic', cv=3)
+
+
+def history_baseline(X, y):
+    """Rule a credit controller would use: the customer's past late-payment rate (prevalence if no history)."""
+    prior = float(np.mean(y))
+    if 'previous_late_ratio' in X:
+        known = X.get('customer_history_available', pd.Series(1, index=X.index)).fillna(0).astype(float) > 0
+        p = np.where(known, pd.to_numeric(X['previous_late_ratio'], errors='coerce').fillna(prior), prior)
+    else:
+        p = np.full(len(X), prior)
+    return classification(y, np.clip(p, 0, 1))
 
 def _date(s):
     raw=s.astype("string").str.strip().str.replace(r"\.0$","",regex=True)
@@ -46,6 +64,9 @@ def train_credit(df,algorithms,feature_columns=None,target_column=None,column_me
     d = enrich_training_history(d)
     if any(c in d.columns for c in HISTORY_FEATURES):
         requested = list(dict.fromkeys(requested + HISTORY_FEATURES))
+    # Invoice timing is known at issue time; derived from the dates before they are excluded.
+    d = add_invoice_timing(d)
+    requested = list(dict.fromkeys(requested + [c for c in TIMING_FEATURES if c in d.columns]))
     input_contract=[]
     identifier_terms={"cust_number","customer_id","client_id","doc_id","invoice_id","posting_id"}
     outcome_terms={str(target_col).lower(),"is_late","default_next_month","clear_date","clearing_date","payment_date","isopen","is_open"}
@@ -94,6 +115,7 @@ def train_credit(df,algorithms,feature_columns=None,target_column=None,column_me
         order=dates.sort_values(kind="stable").index;X=X.loc[order];y=y.loc[order];a=int(len(X)*.7);b=int(len(X)*.85);Xtr,Xv,Xte=X.iloc[:a],X.iloc[a:b],X.iloc[b:];ytr,yv,yte=y.iloc[:a],y.iloc[a:b],y.iloc[b:];method="chronological"
     else:
         Xtr,Xtmp,ytr,ytmp=train_test_split(X,y,test_size=.3,stratify=y,random_state=RS);Xv,Xte,yv,yte=train_test_split(Xtmp,ytmp,test_size=.5,stratify=ytmp,random_state=RS);method="stratified"
+    baseline_val,baseline_test=history_baseline(Xv,yv),history_baseline(Xte,yte)
     runs=[]
     total_algs = len(algorithms)
     for idx, name in enumerate(algorithms):
@@ -101,7 +123,11 @@ def train_credit(df,algorithms,feature_columns=None,target_column=None,column_me
             progress_callback(idx, total_algs, name)
         est = _credit_est(name)
         m=Pipeline([("pre",pre),("model",est)]).fit(Xtr,ytr)
-        runs.append({"algorithm":name,"model":m,"validation":classification(yv,m.predict_proba(Xv)[:,1]),"test":classification(yte,m.predict_proba(Xte)[:,1]),"features":feats,"raw_features":prediction_input_columns,"prediction_input_columns":prediction_input_columns,"training_source_columns":source_columns,"input_contract":input_contract,"numeric_features":nums,"categorical_features":cats,"target":actual_target,"target_source":target_source,"removed_features":removed,"column_meanings":column_meanings,"split":{"train":len(Xtr),"validation":len(Xv),"test":len(Xte),"method":method}})
+        pv,pt=m.predict_proba(Xv)[:,1],m.predict_proba(Xte)[:,1]
+        validation,test=classification(yv,pv),classification(yte,pt)
+        validation["Brier"],test["Brier"]=float(np.mean((pv-yv.to_numpy())**2)),float(np.mean((pt-yte.to_numpy())**2))
+        validation["Baseline PR-AUC"]=baseline_val.get("PR-AUC"); test["Baseline PR-AUC"]=baseline_test.get("PR-AUC")
+        runs.append({"algorithm":name,"model":m,"validation":validation,"test":test,"baseline":{"validation":baseline_val,"test":baseline_test},"features":feats,"raw_features":prediction_input_columns,"prediction_input_columns":prediction_input_columns,"training_source_columns":source_columns,"input_contract":input_contract,"numeric_features":nums,"categorical_features":cats,"target":actual_target,"target_source":target_source,"removed_features":removed,"column_meanings":column_meanings,"split":{"train":len(Xtr),"validation":len(Xv),"test":len(Xte),"method":method}})
     if progress_callback:
         progress_callback(total_algs, total_algs, "Training complete")
     best=max(runs,key=lambda r:(r["validation"].get("PR-AUC") or -1,r["validation"].get("F1") or -1));return runs,best

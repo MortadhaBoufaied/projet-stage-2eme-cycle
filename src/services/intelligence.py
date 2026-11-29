@@ -30,21 +30,33 @@ def _metric_value(metrics, key, default=0.0):
         return default
 
 def _deterministic_model_ranking(task, runs):
+    """Rank on validation only. Payment risk: ranking quality (PR-AUC, ROC-AUC) and calibration (Brier).
+    Forecast: error over full multi-period horizons (WAPE), then RMSE and bias."""
     scored=[]
     for run in runs:
         m=run.get('validation',{})
         if task=='credit':
-            score=(.18*_metric_value(m,'PR-AUC')+.14*_metric_value(m,'ROC-AUC')+
-                   .14*_metric_value(m,'F1')+.14*_metric_value(m,'Recall')+
-                   .10*_metric_value(m,'Precision')+.12*_metric_value(m,'Balanced Accuracy')+
-                   .12*_metric_value(m,'MCC')+.06*_metric_value(m,'Accuracy'))
-            floor=min(_metric_value(m,'Recall'),_metric_value(m,'Specificity'),_metric_value(m,'Precision'))
-            score-=.12*max(0,.55-floor)
+            score=(.40*_metric_value(m,'PR-AUC')+.25*_metric_value(m,'ROC-AUC')+.10*_metric_value(m,'MCC')+
+                   .10*_metric_value(m,'F1')-.15*_metric_value(m,'Brier',.25))
         else:
-            wape=_metric_value(m,'WAPE',1e9);rmse=_metric_value(m,'RMSE',1e9);mae=_metric_value(m,'MAE',1e9);r2=_metric_value(m,'R2',-1)
-            score=-(.55*wape+.20*(rmse/(abs(rmse)+1))+.15*(mae/(abs(mae)+1)))+.10*r2
+            wape=_metric_value(m,'WAPE',1e9);bias=abs(_metric_value(m,'Bias',0));r2=_metric_value(m,'R2',-1)
+            score=-(wape+.25*bias)+.02*r2
         scored.append((score,run['algorithm']))
     return max(scored)[1],sorted(scored,reverse=True)
+
+
+def _reasoning(task, runs, chosen):
+    best=next(r for r in runs if r['algorithm']==chosen); m=best.get('validation',{})
+    if task=='credit':
+        text=(f"{chosen} has the best combined validation score: PR-AUC {m.get('PR-AUC',0):.3f}, ROC-AUC {m.get('ROC-AUC',0):.3f}, "
+              f"Brier {m.get('Brier',0):.3f} (calibration).")
+        if m.get('Baseline PR-AUC') is not None:
+            text+=f" The rule 'customer's past late rate' scores PR-AUC {m['Baseline PR-AUC']:.3f}."
+        return text
+    text=f"{chosen} has the lowest validation error over full forecast horizons: WAPE {m.get('WAPE',0):.1%}"
+    if m.get('Naive WAPE') is not None:
+        text+=f" versus {m['Naive WAPE']:.1%} for the seasonal-naive baseline"
+    return text+f" (bias {m.get('Bias',0):+.1%})."
 
 def recommend_model(task, runs, quality=None):
     """Recommend one trained model from all validation metrics; SLM is advisory only."""
@@ -54,7 +66,7 @@ def recommend_model(task, runs, quality=None):
                'feature_count':len(r.get('features',[])),
                'column_meanings':r.get('column_meanings',{})} for r in runs]
     endpoint=os.getenv('SLM_ENDPOINT','');model=os.getenv('SLM_MODEL','qwen2.5:1.5b')
-    base={'recommended_algorithm':fallback,'reasoning':'Composite validation ranking considered every available metric.','generator':'deterministic fallback','ranking':ranking,'evidence':evidence}
+    base={'recommended_algorithm':fallback,'reasoning':_reasoning(task,runs,fallback),'generator':'validation ranking','ranking':ranking,'evidence':evidence}
     if not endpoint:return base
     prompt={'task':task,'models':evidence,'quality':quality or {},'allowed_algorithms':[r['algorithm'] for r in runs],
             'rules':['Use validation metrics for selection; test metrics are context only and must not drive selection.',

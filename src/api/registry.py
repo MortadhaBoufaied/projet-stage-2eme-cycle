@@ -111,7 +111,8 @@ def delete_version(db: Session, version: ModelVersion) -> None:
 
 def runtime_meta(version: ModelVersion) -> dict:
     """Metadata in the shape the inference helpers expect."""
-    return {**(version.meta or {}), "version_id": version.id, "algorithm": version.algorithm}
+    return {**(version.meta or {}), "version_id": version.id, "algorithm": version.algorithm,
+            "validation_metrics": version.validation_metrics, "test_metrics": version.test_metrics}
 
 
 def input_contract(version: ModelVersion) -> dict:

@@ -2,6 +2,7 @@
 
     python -m src.api.cli create-admin --email admin@example.com
     python -m src.api.cli migrate-legacy --legacy-root .
+    python -m src.api.cli seed-demo [--fast] [--force]
 """
 from __future__ import annotations
 
@@ -156,9 +157,16 @@ def main(argv: list[str] | None = None) -> None:
     admin.add_argument("--password", help="Omit to be prompted")
     legacy = sub.add_parser("migrate-legacy", help="Import users, models and analyses from the Streamlit version")
     legacy.add_argument("--legacy-root", default=".", type=Path, help="Folder containing data/ and artifacts/")
+    demo = sub.add_parser("seed-demo", help="Train both agents from data/training and create demo company accounts")
+    demo.add_argument("--fast", action="store_true", help="Train three algorithms per agent instead of six")
+    demo.add_argument("--force", action="store_true", help="Retrain even if an active model exists")
+    demo.add_argument("--no-analyses", action="store_true", help="Do not run the first demo analyses")
     args = parser.parse_args(argv)
     if args.command == "create-admin":
         create_admin(args.email, args.password)
+    elif args.command == "seed-demo":
+        from .seed import seed
+        seed(fast=args.fast, force=args.force, analyses=not args.no_analyses)
     else:
         migrate_legacy(args.legacy_root.resolve())
 

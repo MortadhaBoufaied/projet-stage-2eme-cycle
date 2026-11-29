@@ -28,7 +28,14 @@
     <label>Target (what the model predicts)<select id="target"></select></label>
     <div class="muted small" id="target-help"></div>
   </div>
-  <div class="table-wrap tall"><table class="data" id="columns-table"><thead><tr><th><input type="checkbox" id="all-features" aria-label="Select all features"></th><th>Column</th><th>Detected type</th><th>Suggested role</th><th>Missing</th><th>Examples</th><th>Meaning (optional)</th></tr></thead><tbody></tbody></table></div>
+  <div id="forecast-roles" class="hidden">
+    <div class="grid two tight">
+      <label>Date column<select id="date-column"></select></label>
+      <div><span class="label-like">Series identifiers (one forecast per value combination)</span><div class="checks" id="series-columns"></div></div>
+    </div>
+    <p class="muted small" id="forecast-note"></p>
+  </div>
+  <div class="table-wrap tall"><table class="data" id="columns-table"><thead><tr><th><input type="checkbox" id="all-features" aria-label="Select all"> <span id="feature-head">Use</span></th><th>Column</th><th>Detected type</th><th>Suggested role</th><th>Missing</th><th>Examples</th><th>Meaning (optional)</th></tr></thead><tbody></tbody></table></div>
   <div class="row-actions">
     <button class="btn" id="reanalyse">Re-detect roles using meanings</button>
     <span class="grow"></span>

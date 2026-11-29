@@ -77,6 +77,8 @@ class TrainIn(BaseModel):
     features: list[str] = Field(min_length=1)
     algorithms: list[str] = Field(min_length=1)
     column_meanings: dict[str, str] = Field(default_factory=dict)
+    date_column: str | None = None        # forecast only
+    series_columns: list[str] = Field(default_factory=list)  # forecast only
 
 
 class SaveRunIn(BaseModel):

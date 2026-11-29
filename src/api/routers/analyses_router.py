@@ -24,9 +24,11 @@ def analysis_out(a: Analysis, frame=None) -> dict:
     if frame is not None:
         columns = [c for c in frame.columns if not str(c).startswith("_")]
         facets = {}
-        for column in ("risk_tier", "store_id", "category"):
+        series_cols = (a.summary or {}).get("series_columns") or (["store_id"] if "store_id" in frame.columns else [])
+        for column in ("risk_tier", *series_cols[:1]):
             if column in frame.columns:
                 facets[column] = sorted(map(str, frame[column].dropna().unique()))[:500]
+        out["series_column"] = series_cols[0] if series_cols else None
         out.update(columns=columns, facets=facets, search_field=suggest_search_field(frame[columns]))
         if a.task == "payment_risk":
             out["distribution"] = risk_distribution(frame)
@@ -36,12 +38,13 @@ def analysis_out(a: Analysis, frame=None) -> dict:
 
 
 def _filters(search: str | None = None, field: str | None = None, tier: list[str] | None = Query(None),
+             series_col: str | None = None,
              min_score: float | None = Query(None, ge=0, le=1), max_score: float | None = Query(None, ge=0, le=1),
              store: list[str] | None = Query(None), category: list[str] | None = Query(None),
              anomalies_only: bool = False, period: str | None = None, sort: str | None = None,
              desc: bool = True) -> dict:
     return dict(search=search, field=field, tiers=tier, min_score=min_score, max_score=max_score, stores=store,
-                categories=category, anomalies_only=anomalies_only, period=period, sort=sort, descending=desc)
+                categories=category, series_col=series_col, anomalies_only=anomalies_only, period=period, sort=sort, descending=desc)
 
 
 @router.get("")

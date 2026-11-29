@@ -20,7 +20,8 @@ from sqlalchemy import select, update
 from src.services.flexible_schema import (FlexibleSchema, analyze_dataframe, enhance_schema_with_slm,
                                           enhance_schema_with_slm_forecast, validate_flexible)
 from src.services.intelligence import interpret, recommend_model
-from src.services.modeling import train_credit, train_forecast
+from src.services import forecasting
+from src.services.modeling import train_credit
 
 from .db import session_scope
 from .models import TrainingJob, TrainingUpload
@@ -33,9 +34,8 @@ log = logging.getLogger("finance.training")
 ALGORITHMS = {
     "payment_risk": ["Logistic Regression", "Random Forest", "Extra Trees", "Hist Gradient Boosting",
                      "Gradient Boosting", "XGBoost"],
-    "forecast": ["Ridge", "Random Forest", "Extra Trees", "Hist Gradient Boosting", "Gradient Boosting", "XGBoost"],
+    "forecast": list(forecasting.ALGORITHMS),
 }
-FORECAST_REQUIRED = ("date", "store_id", "product_id", "units_sold")
 
 _executor = ThreadPoolExecutor(max_workers=int(os.getenv("TRAINING_WORKERS", "1")), thread_name_prefix="training")
 
@@ -73,16 +73,38 @@ def suggest_schema(task: str, frame: pd.DataFrame, meanings: dict[str, str] | No
             schema = rule_based
     data = json_safe(asdict(schema))
     columns = [str(c) for c in frame.columns]
-    if task == "forecast" and "units_sold" in columns:
-        data["suggested_target"] = "units_sold"
     if data.get("suggested_target") not in columns:
         data["suggested_target"] = None
-    target = data.get("suggested_target")
-    data["suggested_features"] = [c for c in data.get("suggested_features") or [] if c in columns and c != target]
     data["generator"] = "rules + local SLM" if slm and schema is not rule_based else "rule-based analyzer"
     if task == "forecast":
-        data["forecast_requirements"] = {"required": list(FORECAST_REQUIRED),
-                                         "missing": [c for c in FORECAST_REQUIRED if c not in columns]}
+        date_col = forecasting.detect_date_column(frame)
+        series = forecasting.detect_series_columns(frame, date_col)
+        numeric = [c for c in columns if pd.api.types.is_numeric_dtype(frame[c]) and c not in series]
+        preferred = ("revenue", "sales", "net_cashflow", "cash_inflow", "cash_outflow", "amount", "units_sold", "demand")
+        target = next((c for p in preferred for c in numeric if p in c.lower()), data.get("suggested_target"))
+        if target not in numeric:
+            target = numeric[0] if numeric else None
+        excluded = {date_col, target, *series}
+        data.update({
+            "suggested_target": target, "date_column": date_col, "series_columns": series,
+            "suggested_features": [c for c in columns if c not in excluded and not forecasting.not_known_in_advance(c)],
+            "not_known_in_advance": [c for c in columns if c not in excluded and forecasting.not_known_in_advance(c)],
+        })
+        roles = {date_col: "date", target: "target", **{c: "series identifier" for c in series}}
+        for item in data.get("columns") or []:
+            name = item.get("name")
+            item["suggested_role"] = roles.get(name) or ("input, not known in advance" if name in data["not_known_in_advance"]
+                                                         else "input known in advance")
+        data["series_candidates"] = [c for c in columns if c not in {date_col, target}
+                                     and (c in series or not pd.api.types.is_float_dtype(frame[c]))
+                                     and 1 < frame[c].nunique() <= max(2, len(frame) // 5)]
+        try:
+            data["frequency"] = forecasting.FREQUENCIES[forecasting.infer_frequency(frame[date_col])]["label"] if date_col else None
+        except ValueError:
+            data["frequency"] = None
+        return data
+    target = data.get("suggested_target")
+    data["suggested_features"] = [c for c in data.get("suggested_features") or [] if c in columns and c != target]
     return data
 
 
@@ -198,9 +220,12 @@ def _run_job(job_id: str) -> None:
     algorithms, meanings = params["algorithms"], params.get("column_meanings") or {}
 
     progress(0.05, "Validating dataset", force=True)
-    schema = schema_for_training(base_schema, target, features)
-    data, validation = validate_flexible(frame, schema, training=True)
-    validation = json_safe({k: v for k, v in validation.items() if k != "schema"})
+    if task == "forecast":
+        data, validation = frame, {"valid": True, "issues": [], **quality_report(frame)}
+    else:
+        schema = schema_for_training(base_schema, target, features)
+        data, validation = validate_flexible(frame, schema, training=True)
+        validation = json_safe({k: v for k, v in validation.items() if k != "schema"})
     if not validation.get("valid"):
         raise ValueError("; ".join(i["message"] for i in validation.get("issues", []) if i.get("level") == "error")
                          or "Dataset failed validation.")
@@ -212,13 +237,29 @@ def _run_job(job_id: str) -> None:
         runs, best = train_credit(data, algorithms, feature_columns=features, target_column=target,
                                   column_meanings=meanings, progress_callback=callback)
     else:
-        missing = [c for c in FORECAST_REQUIRED if c not in data.columns]
-        if missing:
-            raise ValueError("Forecast training needs these columns: " + ", ".join(missing))
-        for index, name in enumerate(algorithms):
-            progress(0.1 + 0.8 * index / len(algorithms), f"Training {name} ({index + 1}/{len(algorithms)})", force=True)
-            single, _ = train_forecast(data, [name], feature_columns=None, target_column=target, column_meanings=meanings)
-            runs.extend(single)
+        date_col = params.get("date_column") or forecasting.detect_date_column(frame)
+        series_cols = params.get("series_columns") or []
+        if not date_col:
+            raise ValueError("Select the date column for forecasting.")
+        runs, spec = forecasting.train(frame, target=target, date_col=date_col, series_cols=series_cols,
+                                       features=features, algorithms=algorithms,
+                                       progress=lambda f, m: progress(0.08 + 0.84 * f, m))
+        source_columns = [str(c) for c in frame.columns]
+        for run in runs:
+            run_spec = forecasting.ForecastSpec.from_dict({**spec.to_dict(), "interval": run["interval"]})
+            roles = {spec.date_col: "date", spec.target: "target (history), blank for future periods"}
+            roles.update({c: "series identifier" for c in spec.series_cols})
+            roles.update({c: "input known in advance (fill for future periods too)" for c in spec.exog})
+            contract = [{"name": c, "dtype": str(frame[c].dtype), "required": c in roles, "role": roles.get(c, "not used"),
+                         "meaning": meanings.get(c, ""), "example": str(frame[c].dropna().iloc[0]) if frame[c].notna().any() else ""}
+                        for c in source_columns]
+            run.update({"features": spec.features, "raw_features": spec.required_columns,
+                        "prediction_input_columns": spec.required_columns,
+                        "training_source_columns": [c for c in source_columns if c in roles],
+                        "input_contract": contract, "numeric_features": spec.numeric,
+                        "categorical_features": spec.categorical, "target": spec.target,
+                        "target_source": f"{forecasting.FREQUENCIES[spec.freq]['label']} {spec.target}",
+                        "column_meanings": meanings, "forecast_spec": run_spec.to_dict()})
 
     progress(0.92, "Comparing models", force=True)
     recommendation = recommend_model(LEGACY_TASK[task], runs, validation)
@@ -232,7 +273,8 @@ def _run_job(job_id: str) -> None:
             "model_path": str(path), "sha256": digest,
             **{k: run.get(k) for k in ("features", "raw_features", "prediction_input_columns", "training_source_columns",
                                        "input_contract", "numeric_features", "categorical_features", "target",
-                                       "target_source", "removed_features", "column_meanings", "split")},
+                                       "target_source", "removed_features", "column_meanings", "split",
+                                       "forecast_spec", "baseline", "interval", "refitted")},
         }))
     recommended = recommendation.get("recommended_algorithm")
     result = {
@@ -251,6 +293,13 @@ def _run_job(job_id: str) -> None:
 def run_metadata(job: TrainingJob, run: dict, actor: str) -> tuple[Any, dict]:
     """Load a trained run and build the metadata saved with its model version."""
     model = load_joblib(ensure_within(get_settings().data_root, Path(run["model_path"])), run["sha256"])
+    if job.task == "forecast" and not run.get("refitted"):
+        # Selected run was not the validation best: refit it on the full history before saving.
+        from .db import session_scope as _scope
+        with _scope() as db:
+            upload = db.get(TrainingUpload, job.upload_id)
+            frame = load_upload_frame(upload)
+        model = forecasting.refit(frame, forecasting.ForecastSpec.from_dict(run["forecast_spec"]), run["algorithm"])
     quality = job.result.get("quality") or {}
     comparison = [{"algorithm": r["algorithm"], **(r.get("validation") or {})} for r in job.result["runs"]]
     suggested = job.result["runs"][job.result.get("recommended_index", 0)]["algorithm"]
@@ -258,7 +307,8 @@ def run_metadata(job: TrainingJob, run: dict, actor: str) -> tuple[Any, dict]:
                            {**quality, "model_comparison": comparison, "selection": run["algorithm"], "suggested": suggested})
     meta = {k: run.get(k) for k in ("features", "raw_features", "prediction_input_columns", "training_source_columns",
                                     "input_contract", "numeric_features", "categorical_features", "target",
-                                    "target_source", "removed_features", "column_meanings", "split")}
+                                    "target_source", "removed_features", "column_meanings", "split",
+                                    "forecast_spec", "baseline")}
     meta.update({"quality_report": quality, "assessment": json_safe(assessment), "model_comparison": comparison,
                  "suggested_algorithm": suggested, "training_job": job.id, "trained_by": actor,
                  "trained_at": (job.finished_at or datetime.now(timezone.utc)).isoformat()})

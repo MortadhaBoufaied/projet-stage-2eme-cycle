@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 from src.api.main import app
 from src.api.security import auth_limiter, upload_limiter
-from src.data_generator.forecasting_generator import generate_retail_forecasting_data
 
 ROOT = Path(__file__).resolve().parents[1]
 ADMIN = {"email": os.environ["ADMIN_EMAIL"], "password": os.environ["ADMIN_PASSWORD"]}
@@ -53,14 +52,32 @@ def admin():
 
 @pytest.fixture(scope="module")
 def payment_csv():
-    frame = pd.read_csv(ROOT / "data" / "training" / "payments_risk_train.csv").head(6000)
+    frame = pd.read_csv(ROOT / "data" / "training" / "payment_risk_train.csv").tail(8000)
     return frame.to_csv(index=False).encode()
+
+
+REVENUE_STORES = None
 
 
 @pytest.fixture(scope="module")
 def forecast_csv():
-    frame, _ = generate_retail_forecasting_data(num_stores=2, num_products=2, num_days=160)
-    return frame.to_csv(index=False).encode()
+    frame = pd.read_csv(ROOT / "data" / "training" / "revenue_forecast_train.csv")
+    stores = sorted(frame["store_id"].unique())[:8]
+    return frame[frame["store_id"].isin(stores)].to_csv(index=False).encode()
+
+
+@pytest.fixture(scope="module")
+def company_revenue_csv():
+    frame = pd.read_csv(ROOT / "data" / "demo" / "revenue_company_history.csv")
+    stores = sorted(frame["store_id"].unique())[:3]
+    return frame[frame["store_id"].isin(stores)].to_csv(index=False).encode()
+
+
+@pytest.fixture(scope="module")
+def company_invoices_csv():
+    frame = pd.read_csv(ROOT / "data" / "demo" / "payment_risk_company_invoices.csv", dtype={"cust_number": str})
+    customers = sorted(frame["cust_number"].unique())[:6]
+    return frame[frame["cust_number"].isin(customers)].to_csv(index=False).encode()
 
 
 @pytest.fixture(scope="module")
@@ -69,14 +86,18 @@ def trained(admin, payment_csv, forecast_csv):
     headers = csrf(admin)
     versions = {}
     for task, data, algos, target in (("payment_risk", payment_csv, ["Logistic Regression", "Hist Gradient Boosting"], None),
-                                      ("forecast", forecast_csv, ["Ridge", "Hist Gradient Boosting"], "units_sold")):
+                                      ("forecast", forecast_csv, ["Ridge", "Hist Gradient Boosting"], "revenue")):
         up = admin.post("/api/training/uploads", data={"task": task}, files={"file": (f"{task}.csv", data, "text/csv")}, headers=headers)
         assert up.status_code == 201, up.text
         schema = up.json()["schema"]
+        assert schema["suggested_target"] == (target or schema["suggested_target"])
         target = target or schema["suggested_target"]
         features = [f for f in schema["suggested_features"] if f != target]
-        r = admin.post("/api/training/jobs", json={"upload_id": up.json()["id"], "target": target, "features": features,
-                                                  "algorithms": algos}, headers=headers)
+        body = {"upload_id": up.json()["id"], "target": target, "features": features, "algorithms": algos}
+        if task == "forecast":
+            assert schema["date_column"] == "date" and schema["series_columns"] == ["store_id"]
+            body.update(date_column="date", series_columns=["store_id"])
+        r = admin.post("/api/training/jobs", json=body, headers=headers)
         assert r.status_code == 202, r.text
         job = wait(admin, r.json()["id"])
         assert job["status"] == "succeeded", job["message"]
@@ -200,21 +221,21 @@ def test_company_cannot_reach_admin_api(company):
     assert company.get("/api/training/jobs").status_code == 403
 
 
-def test_payment_risk_analysis(company):
+def test_payment_risk_analysis(company, company_invoices_csv):
     model = company.get("/api/agents/payment_risk/model").json()
     assert model["available"] and "record_type" in model["history_editor_columns"]
     template = company.get("/api/agents/payment_risk/template")
     assert template.status_code == 200 and b"record_type" in template.content
-    data = (ROOT / "data" / "payment_risk_unseen_test.csv").read_bytes()
-    r = company.post("/api/agents/payment_risk/run", files={"file": ("test.csv", data, "text/csv")}, headers=csrf(company))
+    r = company.post("/api/agents/payment_risk/run", files={"file": ("invoices.csv", company_invoices_csv, "text/csv")}, headers=csrf(company))
     assert r.status_code == 201, r.text
     analysis = r.json()
     summary = analysis["summary"]
     assert summary["total_records"] == summary["high_risk"] + summary["medium_risk"] + summary["low_risk"] > 0
+    assert summary["history"]["history_used"]
     assert analysis["advice"]["headline"] and analysis["advice"]["recommendations"]
     assert summary["top_drivers"]
     rows = company.get(f"/api/analyses/{analysis['id']}/rows", params={"limit": 5, "sort": "risk_score"}).json()
-    assert {"risk_score", "risk_tier", "key_risk_factors", "recommended_action"} <= set(rows["columns"])
+    assert rows["columns"][:5] == ["client_id", "risk_tier", "risk_score", "recommended_action", "key_risk_factors"]
     scores = [r[rows["columns"].index("risk_score")] for r in rows["rows"]]
     assert scores == sorted(scores, reverse=True)
     assert "_drivers" not in rows["columns"] and len(rows["drivers"]) == len(rows["rows"])
@@ -228,18 +249,13 @@ def test_payment_risk_analysis(company):
 
 def test_payment_risk_history_table(company):
     model = company.get("/api/agents/payment_risk/model").json()
-    customer = model["history_editor_columns"][1]
-    base = {c: None for c in model["history_editor_columns"]}
-    sample = pd.read_csv(ROOT / "data" / "payment_risk_unseen_test.csv").head(3)
-    rows = []
-    for i, (_, rec) in enumerate(sample.iterrows()):
-        row = dict(base)
-        for column in row:
-            if column in rec.index and pd.notna(rec[column]):
-                row[column] = rec[column].item() if hasattr(rec[column], "item") else rec[column]
-        row[customer] = "customer_1"
-        row["record_type"] = "Current" if i == 2 else "History"
-        rows.append(row)
+    columns = model["history_editor_columns"]
+    demo = pd.read_csv(ROOT / "data" / "demo" / "payment_risk_company_invoices.csv", dtype={"cust_number": str})
+    customer = demo["cust_number"].iloc[0]
+    rows_frame = pd.concat([demo[(demo.cust_number == customer) & (demo.record_type == "History")].tail(4),
+                            demo[(demo.cust_number == customer) & (demo.record_type == "Current")].head(1)])
+    rows = [{c: (None if pd.isna(v) else (v.item() if hasattr(v, "item") else v)) for c, v in rec.items() if c in columns}
+            for rec in rows_frame.to_dict(orient="records")]
     r = company.post("/api/agents/payment_risk/history", json={"rows": rows}, headers=csrf(company))
     assert r.status_code == 201, r.text
     assert r.json()["summary"]["total_records"] == 1
@@ -251,16 +267,36 @@ def test_payment_risk_wrong_file_reports_missing_columns(company):
     assert r.status_code == 422
 
 
-def test_forecast_analysis(company, forecast_csv):
-    r = company.post("/api/agents/forecast/run", files={"file": ("fc.csv", forecast_csv, "text/csv")}, data={"horizon": "10"}, headers=csrf(company))
+def test_forecast_analysis(company, company_revenue_csv):
+    info = company.get("/api/agents/forecast/model").json()
+    assert info["forecast"]["frequency"] == "daily" and info["forecast"]["target"] == "revenue"
+    template = company.get("/api/agents/forecast/template").content.decode("utf-8-sig").splitlines()[0]
+    assert template.split(",")[:3] == ["date", "store_id", "revenue"]
+    r = company.post("/api/agents/forecast/run", files={"file": ("history.csv", company_revenue_csv, "text/csv")},
+                     data={"horizon": "10"}, headers=csrf(company))
     assert r.status_code == 201, r.text
     analysis = r.json()
-    assert analysis["summary"]["future_periods"] == 10 * 4
+    summary = analysis["summary"]
+    assert summary["future_periods"] == 10 * 3 and summary["planned_inputs"] == 30 and summary["assumed_inputs"] == 0
+    assert summary["projected_lower"] < summary["projected_total"] < summary["projected_upper"]
+    assert summary["yoy_change_pct"] is not None and len(summary["series_outlook"]) == 3
     assert analysis["advice"]["headline"]
     detail = company.get(f"/api/analyses/{analysis['id']}").json()
+    assert detail["series_column"] == "store_id"
     assert any("forecast" in p for p in detail["series"]["points"])
     future = company.get(f"/api/analyses/{analysis['id']}/rows", params={"period": "future", "limit": 500}).json()
-    assert future["total"] == 40
+    assert future["total"] == 30
+    one = company.get(f"/api/analyses/{analysis['id']}/rows", params={"store": [detail["facets"]["store_id"][0]],
+                                                                       "series_col": "store_id", "period": "future"}).json()
+    assert one["total"] == 10
+
+
+def test_forecast_rejects_wrong_frequency(company):
+    frame = pd.read_csv(ROOT / "data" / "demo" / "revenue_company_history.csv")
+    frame = frame[pd.to_datetime(frame["date"]).dt.dayofweek == 0]  # weekly rows for a daily model
+    r = company.post("/api/agents/forecast/run", files={"file": ("weekly.csv", frame.to_csv(index=False).encode(), "text/csv")},
+                     headers=csrf(company))
+    assert r.status_code == 422
 
 
 def test_tenant_isolation(company):

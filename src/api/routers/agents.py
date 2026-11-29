@@ -33,6 +33,11 @@ def model_info(task: str, _: Principal = Depends(current_principal), db: Session
     contract = input_contract(version)
     out = {"available": True, **contract, "activated_at": version.activated_at,
            "validation_metrics": version.validation_metrics, "test_metrics": version.test_metrics}
+    if task == "forecast":
+        spec = (version.meta or {}).get("forecast_spec") or {}
+        out["forecast"] = {k: spec.get(k) for k in ("date_col", "target", "series_cols", "exog", "freq", "horizon", "lags")}
+        out["forecast"]["frequency"] = {"D": "daily", "W": "weekly", "M": "monthly"}.get(spec.get("freq"), "")
+        out["forecast"]["min_history"] = max(spec.get("lags") or [1])
     if task == "payment_risk":
         out["history_editor_columns"] = editor_columns(contract["prediction_columns"] or contract["features"])
         out["record_types"] = [HISTORY, CURRENT]

@@ -9,6 +9,31 @@ HISTORY_FEATURES = [
     'days_since_previous_invoice','consecutive_previous_late_count'
 ]
 
+TIMING_FEATURES = [
+    'payment_window_days','days_creation_to_posting','posting_dayofweek','posting_month',
+    'due_dayofweek','due_day_of_month','due_is_month_end'
+]
+
+
+def add_invoice_timing(df):
+    """Features known when the invoice is issued: payment window and calendar position of its dates."""
+    d=df.copy()
+    posting=find_column(d,'posting_date','invoice_date')
+    due=find_column(d,'due_in_date','due_date')
+    created=find_column(d,'document_create_date','baseline_create_date')
+    p=_date(d[posting]) if posting else None
+    q=_date(d[due]) if due else None
+    if p is not None and q is not None:
+        d['payment_window_days']=(q-p).dt.days
+    if p is not None and created:
+        d['days_creation_to_posting']=(p-_date(d[created])).dt.days
+    if p is not None:
+        d['posting_dayofweek']=p.dt.dayofweek; d['posting_month']=p.dt.month
+    if q is not None:
+        d['due_dayofweek']=q.dt.dayofweek; d['due_day_of_month']=q.dt.day; d['due_is_month_end']=q.dt.is_month_end.astype('float')
+    return d
+
+
 def _norm(name): return str(name).strip().lower().replace(' ','_')
 def _date(series):
     raw=series.astype('string').str.strip().str.replace(r'\.0$','',regex=True)

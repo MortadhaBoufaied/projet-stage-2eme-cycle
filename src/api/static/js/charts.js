@@ -50,7 +50,7 @@ const Charts = (() => {
     container.append(svg);
     const legend = document.createElement("div"); legend.className = "legend";
     series.forEach((se) => { const span = document.createElement("span"); const i = document.createElement("i"); i.className = "sw-" + se.cls; span.append(i, se.label); legend.append(span); });
-    if (band) { const span = document.createElement("span"); const i = document.createElement("i"); i.className = "sw-band"; span.append(i, "95% band"); legend.append(span); }
+    if (band) { const span = document.createElement("span"); const i = document.createElement("i"); i.className = "sw-band"; span.append(i, "90% band"); legend.append(span); }
     container.append(legend);
   }
 
