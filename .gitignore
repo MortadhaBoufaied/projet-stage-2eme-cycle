@@ -1,8 +1,12 @@
 __pycache__/
+*.pyc
 .pytest_cache/
 .venv/
 .env
-artifacts/models/*
-artifacts/workspaces/*
+# Runtime data (users, models, analyses) — never commit
+storage/
 data/platform.db
+data/*.db
+artifacts/managed_training_files/
 models/*
+outputs/

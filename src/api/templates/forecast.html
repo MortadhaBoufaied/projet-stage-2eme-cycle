@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><p class="kicker">Agent</p><h1>Cashflow / Revenue Forecast</h1>
+<p class="muted">Project future performance from your sales history, detect abnormal periods and get early alerts.</p></div></div>
+<div id="no-model" class="card notice hidden"><h3>No active model yet</h3><p>The platform administrator has not activated a forecast model. Check back later.</p></div>
+<div id="agent" class="hidden">
+  <section class="card">
+    <div class="card-head"><h3>Active model</h3><a class="btn small" id="template" href="#">Download empty template</a></div>
+    <p class="muted small" id="model-line"></p>
+    <details><summary>Required columns</summary><div class="table-wrap"><table class="data" id="contract"></table></div></details>
+  </section>
+  <section class="card">
+    <label class="inline">Forecast horizon <input type="number" id="horizon" min="1" max="365" value="30"> days</label>
+    <div class="dropzone" id="dropzone" tabindex="0"><input type="file" id="file" accept=".csv,.xlsx,.xls" hidden><strong>Drop sales history (CSV / Excel)</strong><span>needs date, store_id, product_id and units_sold</span></div>
+    <div id="run-status" class="muted"></div>
+    <div id="validation"></div>
+  </section>
+</div>
+{% endblock %}

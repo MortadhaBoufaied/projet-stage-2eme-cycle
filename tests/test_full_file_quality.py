@@ -1,5 +1,5 @@
 import pandas as pd
-from src.smoke_check import credit_data
+from tests.fixtures_data import credit_data
 from src.services.credit_data_quality import validate_credit_dataset
 
 def test_validation_reviews_every_row_and_returns_every_problem_row():

@@ -4,7 +4,7 @@
 The prototype implements two governed financial decision-support agents: Payment Risk Assessment and Cashflow / Revenue / Demand Forecasting. It is an intelligence layer rather than a full ERP.
 
 ## Architecture
-The Streamlit UI delegates authentication, validation, feature engineering, model training, model registry, inference, explainability, future projection, alerts, SLM interpretation, and tenant-isolated storage to services under `src/services`.
+A FastAPI backend (`src/api`) exposes authentication, training jobs, the model registry, both agents and analyses as a REST API, and serves a role-based HTML interface. Domain logic (validation, feature engineering, training, inference, explainability, future projection, alerts, managerial summaries) lives in UI-independent services under `src/services`. Metadata is stored in a relational database (SQLite by default), and model and result files are stored under one data root with integrity hashes.
 
 ## Payment Risk Agent
 The agent supports historical invoice input, leakage-safe customer history aggregates, probability scoring, LOW/MEDIUM/HIGH tiers, model-grounded local sensitivity factors, and human-reviewed recommendations.

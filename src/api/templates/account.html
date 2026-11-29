@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><p class="kicker">Account</p><h1>{{ user.display_name or user.email }}</h1><p class="muted">{{ user.email }} · {{ 'Administrator' if user.role == 'admin' else 'Company user' }}</p></div></div>
+<section class="card narrow"><h3>Change password</h3>
+<form id="password-form" novalidate>
+  <label>Current password<input type="password" name="current_password" autocomplete="current-password" required></label>
+  <label>New password<input type="password" name="new_password" autocomplete="new-password" required minlength="10"></label>
+  <p class="form-error" id="form-error" role="alert"></p>
+  <button class="btn primary" type="submit">Update password</button>
+</form></section>
+{% endblock %}

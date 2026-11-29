@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block bare %}
+<div class="auth-wrap">
+  <section class="auth-intro">
+    <div class="brand big"><span class="brand-mark" aria-hidden="true"></span><strong>Finance AI</strong></div>
+    <h1>Financial decision support for ERP data</h1>
+    <p>Two AI agents turn invoices and sales history into early warnings and clear recommendations.</p>
+    <ul class="feature-list">
+      <li><strong>Payment Risk Assessment Agent</strong><span>Probability of late payment per invoice, risk tiers, main drivers and mitigation steps.</span></li>
+      <li><strong>Cashflow / Revenue Forecast Agent</strong><span>Forward projection with confidence band, anomaly detection and financial alerts.</span></li>
+      <li><strong>Explainable by design</strong><span>Every score shows what drove it, and every analysis ends with a managerial summary.</span></li>
+    </ul>
+  </section>
+  <section class="auth-card card">
+    {% if mode == 'login' %}
+    <h2>Sign in</h2>
+    <p class="muted">Use your workspace or administrator account.</p>
+    <form id="auth-form" data-mode="login" novalidate>
+      <label>Email<input type="email" name="email" autocomplete="username" required></label>
+      <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+      <p class="form-error" id="form-error" role="alert"></p>
+      <button class="btn primary block" type="submit">Sign in</button>
+    </form>
+    {% if allow_signup %}<p class="muted center">New company? <a href="/signup">Create a workspace</a></p>{% endif %}
+    {% else %}
+    <h2>Create a company workspace</h2>
+    <p class="muted">Your analyses stay private to your company.</p>
+    <form id="auth-form" data-mode="signup" novalidate>
+      <label>Company name<input name="company" autocomplete="organization" required minlength="2"></label>
+      <label>Your name<input name="name" autocomplete="name" required></label>
+      <label>Work email<input type="email" name="email" autocomplete="email" required></label>
+      <label>Password<input type="password" name="password" autocomplete="new-password" required minlength="10">
+        <small class="hint">At least 10 characters, mixing letters and digits or cases.</small></label>
+      <p class="form-error" id="form-error" role="alert"></p>
+      <button class="btn primary block" type="submit">Create workspace</button>
+    </form>
+    <p class="muted center">Already registered? <a href="/login">Sign in</a></p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

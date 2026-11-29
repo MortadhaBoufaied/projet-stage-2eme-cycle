@@ -1,4 +1,4 @@
-from src.smoke_check import credit_data
+from tests.fixtures_data import credit_data
 from src.services.augmentation import augment_credit_training_data
 from src.services.training import compare_credit_augmentation
 

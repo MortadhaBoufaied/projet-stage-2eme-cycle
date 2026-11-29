@@ -1,6 +1,6 @@
 from io import BytesIO
 import pandas as pd
-from src.smoke_check import credit_data
+from tests.fixtures_data import credit_data
 from src.services.tabular_io import read_tabular_bytes
 from src.services.credit_data_quality import validate_credit_dataset,apply_correction_patch
 def test_csv_xlsx_and_uci_header():

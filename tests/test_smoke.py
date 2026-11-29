@@ -1,4 +1,4 @@
-from src.smoke_check import credit_data,forecast_data
+from tests.fixtures_data import credit_data,forecast_data
 from src.services.training import train_credit,train_forecast
 
 def test_both_models_train():

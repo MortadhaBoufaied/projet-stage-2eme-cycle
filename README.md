@@ -1,117 +1,140 @@
-# ML Intelligence Center
+# Finance AI — AI Agents for Financial Decision Support in ERP Systems
 
-A two-sided Streamlit platform for governed model training and simple company analysis.
+Two AI agents that turn ERP financial data into early warnings and clear recommendations:
 
-## Product structure
+- **Payment Risk Assessment Agent**: estimates the probability that each invoice is paid late, sorts invoices into LOW / MEDIUM / HIGH tiers, shows the main drivers of each score, and proposes a mitigation step.
+- **Cashflow / Revenue Forecast Agent**: projects future demand, revenue or cashflow with a confidence band, detects abnormal periods, and raises alerts for declines, stock exposure and negative net cashflow.
 
-- **Admin, four areas:** Dashboard, Training & Evaluation, Model Registry, Global Analyses.
-- **Company, two pages:** Templates & Upload, Analysis & Results.
-- **Models:** payment-risk classification and revenue/demand forecasting.
-- **Governance:** deterministic metrics, structured SLM interpretation, saved model versions, explicit activation, tenant-isolated analyses, filtered exports.
+Every analysis ends with a managerial summary (observations plus recommended actions) built from verified numbers. A local small language model can rephrase it if you configure one. The system is the AI layer on top of an ERP, not an ERP.
 
-## Architecture
+The backend is a **FastAPI** REST API (`/api`, documented at `/api/docs`). The interface is a server-rendered HTML app served by the same process.
 
-`src/ui` contains presentation only. `src/services` separates authentication, stable schemas, validation, modeling, metrics, model registry, SLM interpretation, and company workspaces. Model artifacts are global and governed by Admin. Analysis artifacts are stored under `artifacts/workspaces/<company_id>/`.
-
-## Installation
+## Quick start
 
 ```bash
 python -m venv .venv
-# Windows: .venv\Scripts\activate
-# Linux/macOS: . .venv/bin/activate
+# Windows: .venv\Scripts\activate    Linux/macOS: . .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
-streamlit run src/ui/app.py
+cp .env.example .env          # then change ADMIN_PASSWORD (and JWT_SECRET in production)
+uvicorn src.api.main:app --reload
 ```
 
-On Windows, `RUN_PROJECT.bat` performs the same startup. Default local URL is `http://localhost:8501`.
+Open http://127.0.0.1:8000. On Windows, `RUN_PROJECT.bat` does all of this; on Linux/macOS use `./run.sh`.
 
-## Environment
+With Docker:
 
-Set `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Optional settings include `SESSION_MINUTES`, `MAX_UPLOAD_MB`, `SLM_ENDPOINT`, and `SLM_MODEL`. Never commit `.env`.
+```bash
+cp .env.example .env
+docker compose up --build
+```
 
-## Accounts and roles
+All runtime data lives in the `finance_storage` volume, so it survives rebuilds.
 
-The configured Admin account is created on startup. Companies create their own workspace from the login screen. Company accounts cannot reach training, algorithms, hyperparameters, or the model registry.
+## Using it
 
-## Training
+**Administrator** (the account from `ADMIN_EMAIL` / `ADMIN_PASSWORD`):
 
-1. Sign in as Admin.
-2. Open **Training & Evaluation**.
-3. Select payment risk or demand forecasting.
-4. Upload one or more CSV files with identical columns.
-5. Review full-file validation.
-6. Choose algorithms and train.
-7. Compare validation metrics and inspect untouched test metrics.
-8. Save the recommended version.
-9. Activate it from **Model Registry**.
+1. **Training & evaluation**: choose an agent and upload historical data (CSV/XLSX, at least 100 rows).
+2. Review the detected column roles: pick the target, tick the features, and optionally describe columns (the descriptions are saved with the model).
+3. Pick algorithms and start training. It runs in the background with a live progress bar.
+4. Compare the models on the validation split, check the untouched test split, then save and activate.
+5. **Model registry**: activate, archive or delete versions and inspect each one's input contract. **Companies**, **All analyses** and **Audit log** give you oversight.
 
-Classification uses stratified 70/15/15 partitions and selects by validation PR-AUC then F1. Forecasting uses chronological 70/15/15 partitions and selects by lowest validation WAPE. The untouched test partition is reported separately.
+`data/training/payments_risk_train.csv` is a ready-made payment-risk training set.
 
-## Company analysis
+**Company users** create a workspace from the sign-up page, then:
 
-1. Download an empty template from **Templates & Upload**.
-2. Use the embedded field documentation to fill it.
-3. Upload and validate it.
-4. Open **Analysis & Results** and run the active saved model.
-5. Review deterministic results and SLM or fallback interpretation.
-6. Filter records.
-7. Download CSV or Excel. Exports contain only current filtered rows.
+1. Open an agent and download the empty template for the active model.
+2. Upload a file. For payment risk you can also type a customer's history into the table instead: mark paid invoices *History* and the invoice to assess *Current*.
+3. The results page shows the KPIs, the managerial summary, charts and portfolio drivers, plus a searchable, sortable, filterable table. Click a row to see why it got its score.
+4. Export the filtered rows to CSV or Excel (the Excel file also has summary and recommendation sheets), or download the JSON report.
 
-## Supported schemas
+Companies only ever see their own analyses.
 
-### Payment risk
+## Architecture
 
-The model uses `LIMIT_BAL`, `AGE`, `EDUCATION`, `MARRIAGE`, `PAY_0`, `PAY_2` through `PAY_6`, `BILL_AMT1` through `BILL_AMT6`, and `PAY_AMT1` through `PAY_AMT6`. Training also requires `default_next_month`. `client_id` is retained for traceability but is not a model feature.
+```
+src/
+  api/                 FastAPI application
+    main.py            app factory, security headers, error handling
+    settings.py        configuration from environment / .env
+    db.py, models.py   SQLAlchemy (SQLite by default, DATABASE_URL for Postgres)
+    security.py        password hashing, JWT, CSRF, roles, rate limiting
+    registry.py        model registry (one active version per agent, SHA-256 checked)
+    training.py        upload → schema → background training jobs
+    analyses.py        result storage, server-side filtering, charts, exports
+    routers/           auth, training, models, agents, analyses, admin, pages
+    templates/, static/  HTML interface (no external CDN; strict CSP)
+    cli.py             create-admin, migrate-legacy
+  services/            ML and domain logic (UI-independent)
+    modeling.py        training pipelines for both agents
+    agent_runtime.py   scoring, explanations, forecasting, alerts
+    narrative.py       managerial summaries (deterministic + optional SLM)
+    ...                schema detection, validation, customer history, metrics
+```
 
-### Demand forecasting
+### Where data is stored
 
-Required fields are `date`, `store_id`, `product_id`, `category`, `region`, `inventory_level`, and `units_sold`. `units_ordered` and `price` are optional predictors. The included original training data is accepted through documented display-name aliases.
+Everything is written under one folder, `DATA_ROOT` (default `./storage`):
 
-## Local SLM
+| What | Where |
+|---|---|
+| Companies, users, revoked tokens, model versions, training jobs, analyses metadata, audit log | `platform.db` (SQLite, or the database in `DATABASE_URL`) |
+| Trained models | `models/<task>/<version>/model.joblib`, with its SHA-256 recorded in the database |
+| Training uploads | `uploads/<id>/data.pkl.gz` |
+| Candidate models from a training job | `jobs/<id>/run_<n>.joblib` |
+| Company results | `analyses/<company>/<analysis>/result.pkl.gz` |
+| Schema detection cache | `schema/` |
 
-The SLM receives only structured verified metrics and quality facts. It cannot change predictions or metrics. Configure an Ollama-compatible HTTP endpoint, for example:
+Files are written atomically (temporary file, then rename). A model file is checked against its recorded hash before it is loaded, so a changed or tampered file is refused rather than unpickled.
+
+### Security
+
+- Passwords are hashed with PBKDF2-SHA256 (600k iterations). Hashes from the old version still verify and are upgraded at the next sign-in.
+- Sessions use short-lived JWTs in an `HttpOnly`, `SameSite=Strict` cookie, with double-submit CSRF protection on writes. API clients can send `Authorization: Bearer <token>` instead. Logging out revokes the token.
+- Repeated failed sign-ins lock the account for a while, and sign-in, sign-up and uploads are rate limited.
+- Roles are enforced on every endpoint: admin-only training and registry, company-scoped analyses.
+- Uploads are size-limited while they stream in, and only CSV/XLS/XLSX files are accepted.
+- Responses carry a strict Content-Security-Policy and frame and sniffing protections, and the UI renders data with `textContent` only.
+- Exports neutralise spreadsheet formulas (CSV/Excel injection).
+- Sign-ins, training, model changes, analyses and exports are written to the audit log.
+
+For production, set `JWT_SECRET`, set `COOKIE_SECURE=true` behind HTTPS, set `TRUSTED_HOSTS`, and use a strong `ADMIN_PASSWORD`. The rate limiter keeps its state in memory, so if you run several workers, put a shared limiter (e.g. Redis) or the proxy in front.
+
+## Upgrading from the Streamlit version
+
+```bash
+python -m src.api.cli migrate-legacy --legacy-root .
+```
+
+This imports users and companies from `data/platform.db` (existing passwords keep working), models from `artifacts/models/`, and saved analyses from `artifacts/workspaces/`. The legacy files are only read, never modified.
+
+## Experimental protocol
+
+- **Payment risk**: 70/15/15 split, chronological when reliable posting dates exist, stratified otherwise. Customer-history features use only outcomes known before each invoice date. The model is chosen on validation (composite of PR-AUC, ROC-AUC, F1, recall, precision, balanced accuracy and MCC). Test metrics are reported separately.
+- **Forecast**: chronological 70/15/15 split with lag and calendar features, selected on validation WAPE, RMSE, MAE and R².
+- **Explainability**: per-record drivers come from baseline substitution: each input is replaced by its typical value and the change in predicted probability is measured. Portfolio drivers are the average of these per-record effects, and forecast sensitivity is measured the same way.
+
+See `docs/` for the full technical and experimental report.
+
+## Optional local SLM
 
 ```bash
 ollama pull qwen2.5:1.5b
-# Set SLM_ENDPOINT=http://127.0.0.1:11434/api/generate
+# .env: SLM_ENDPOINT=http://127.0.0.1:11434/api/generate
 ```
 
-If unavailable, a deterministic rule-based assessment is used and labelled as such.
+The SLM only rephrases summaries and suggests schema roles. It never changes predictions or metrics, and without it the deterministic summaries are used.
 
 ## Tests
 
 ```bash
+pip install -r requirements-dev.txt
 pytest
-python -m compileall -q src
 ```
 
-## Included data
+`tests/test_api.py` covers the API end to end: auth, CSRF, lockout, token revocation, training jobs, the registry, model integrity, both agents, filtering and exports, tenant isolation and company suspension.
 
-`data/training/` contains the two user-provided training datasets. They are not automatically trained during company analysis. Admin explicitly trains, evaluates, saves, and activates models.
+## Limitations
 
-## Safety and limitations
-
-Outputs are decision support, not guaranteed business decisions. Feature importance and predictive signals must not be interpreted as causation. A responsible employee must review consequential actions.
-
-
-## Financial forecasting modes
-
-The forecasting pipeline supports `revenue`, `cash_inflow`, `cash_outflow`, and `net_cashflow`. When only `units_sold` and `price` are supplied, gross revenue is derived transparently. Cash outflows are never fabricated. If cash columns are absent, the interface labels the result as revenue or demand rather than cashflow.
-
-## Explainability and governance
-
-Payment-risk outputs support model-based global importance and local reason codes. Recommendations use structured evidence and remain subject to human approval. Outcome dates, targets, final statuses, identifiers, and source tags are excluded from model inputs.
-
-## Accepted tabular uploads
-
-All training and inference upload controls accept `.csv`, `.xlsx`, and legacy `.xls` files. Payment-risk workbooks may contain `delay_days` and `is_late`; when either value is blank and both `clear_date` and `due_in_date` are available, the import layer calculates them automatically. The training pipeline must use `is_late` as the target and exclude `clear_date`, `delay_days`, and `is_late` from input features.
-
-## Customer payment-history assessment
-
-Payment risk is assessed most reliably when the active model was trained with historical customer behavior. The Credit Risk Agent now supports two equivalent input experiences:
-
-1. **Enter history table**: add or paste one row per invoice, mark completed earlier invoices as `History`, and mark the invoice to assess as `Current`. Rows can be added or deleted dynamically.
-2. **Upload customer file**: upload CSV, XLSX, or XLS with one row per invoice. Add `record_type` containing `History` or `Current`. If a history-aware model is active and the column is omitted, the latest row per customer is treated as current.
-
-Historical results are converted into leakage-safe aggregate features. Only outcomes known before the current invoice posting date are used. A newly trained and activated model is required before history can influence scores. Older active models remain usable, but the application explicitly warns that they score the current invoice without history features.
+The agents provide decision support, not automatic financial decisions, so a responsible employee should review consequential actions. Drivers describe the model's sensitivity, not causation. Forecast bands come from historical residuals and are not guaranteed intervals.

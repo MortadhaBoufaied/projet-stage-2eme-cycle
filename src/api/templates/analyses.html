@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><p class="kicker">{% if user.role == 'admin' %}All companies{% else %}Your workspace{% endif %}</p><h1>{{ title }}</h1></div>
+<div class="segmented" id="task-filter"><button data-task="" class="active">All</button><button data-task="payment_risk">Payment risk</button><button data-task="forecast">Forecast</button></div></div>
+<section class="card"><div class="table-wrap"><table class="data" id="analyses"></table></div><div class="pager" id="pager"></div></section>
+{% endblock %}

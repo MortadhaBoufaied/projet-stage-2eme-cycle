@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><p class="kicker">Administration</p><h1>Audit log</h1><p class="muted">Sign-ins, training, model changes, analyses and exports.</p></div>
+<select id="action-filter"><option value="">All events</option><option value="auth">Authentication</option><option value="training">Training</option><option value="model">Models</option><option value="analysis">Analyses</option><option value="company">Companies</option></select></div>
+<section class="card"><div class="table-wrap"><table class="data" id="audit"></table></div><div class="row-actions"><button class="btn" id="more">Load more</button></div></section>
+{% endblock %}
