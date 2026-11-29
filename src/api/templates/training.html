@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><p class="kicker">Administration</p><h1>Training &amp; evaluation</h1>
+<p class="muted">Upload historical data, confirm the column roles, compare algorithms on validation data and activate the best model.</p></div></div>
+<ol class="stepper" id="stepper">
+  <li data-step="1" class="current">Upload</li><li data-step="2">Columns</li><li data-step="3">Train</li><li data-step="4">Compare &amp; save</li>
+</ol>
+
+<section class="card step" data-step="1">
+  <h3>1 · Choose the agent and upload training data</h3>
+  <div class="segmented" id="task-select" role="radiogroup">
+    <button type="button" data-task="payment_risk" class="active" role="radio" aria-checked="true">Payment risk</button>
+    <button type="button" data-task="forecast" role="radio" aria-checked="false">Cashflow / revenue forecast</button>
+  </div>
+  <p class="muted small" id="task-hint"></p>
+  <div class="dropzone" id="dropzone" tabindex="0">
+    <input type="file" id="file" accept=".csv,.xlsx,.xls" hidden>
+    <strong>Drop a CSV or Excel file here</strong><span>or click to browse · at least 100 rows</span>
+  </div>
+  <div id="recent-uploads"></div>
+</section>
+
+<section class="card step hidden" data-step="2">
+  <div class="card-head"><h3>2 · Review column roles</h3><span class="muted small" id="upload-meta"></span></div>
+  <div id="quality" class="chips"></div>
+  <div id="schema-generator" class="muted small"></div>
+  <div class="grid two tight">
+    <label>Target (what the model predicts)<select id="target"></select></label>
+    <div class="muted small" id="target-help"></div>
+  </div>
+  <div class="table-wrap tall"><table class="data" id="columns-table"><thead><tr><th><input type="checkbox" id="all-features" aria-label="Select all features"></th><th>Column</th><th>Detected type</th><th>Suggested role</th><th>Missing</th><th>Examples</th><th>Meaning (optional)</th></tr></thead><tbody></tbody></table></div>
+  <div class="row-actions">
+    <button class="btn" id="reanalyse">Re-detect roles using meanings</button>
+    <span class="grow"></span>
+    <button class="btn" data-goto="1">Back</button>
+    <button class="btn primary" id="to-train">Continue</button>
+  </div>
+  <details class="preview"><summary>Data preview</summary><div class="table-wrap"><table class="data" id="preview"></table></div></details>
+</section>
+
+<section class="card step hidden" data-step="3">
+  <h3>3 · Choose algorithms</h3>
+  <p class="muted small">Data is split 70 / 15 / 15. The model is selected on the validation split; the test split is reported separately and never used for selection.</p>
+  <div class="checks" id="algorithms"></div>
+  <div class="row-actions"><button class="btn" data-goto="2">Back</button><span class="grow"></span><button class="btn primary" id="start">Start training</button></div>
+  <div class="job hidden" id="job">
+    <div class="progress"><div class="bar" id="bar"></div></div>
+    <p id="job-message" class="muted"></p>
+  </div>
+</section>
+
+<section class="card step hidden" data-step="4">
+  <div class="card-head"><h3>4 · Compare and save</h3><span class="muted small" id="rec-generator"></span></div>
+  <p id="recommendation" class="callout"></p>
+  <div class="table-wrap"><table class="data" id="comparison"></table></div>
+  <div class="grid two">
+    <div><h4>Selected model · untouched test split</h4><div class="kpis compact" id="test-metrics"></div></div>
+    <div><h4>Features</h4><div id="feature-info" class="small"></div></div>
+  </div>
+  <div class="row-actions">
+    <label class="inline"><input type="checkbox" id="activate" checked> Activate for companies immediately</label>
+    <span class="grow"></span>
+    <button class="btn" id="restart">Start over</button>
+    <button class="btn primary" id="save">Save selected model</button>
+  </div>
+</section>
+{% endblock %}

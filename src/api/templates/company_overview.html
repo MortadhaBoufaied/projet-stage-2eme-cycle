@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><p class="kicker">{{ user.company.name if user.company else '' }}</p><h1>Welcome, {{ user.display_name }}</h1>
+<p class="muted">Run an agent on your ERP export. Results, explanations and recommendations are saved to your history.</p></div></div>
+<div class="grid two">
+  <a class="card agent-card" href="/app/payment-risk">
+    <span class="agent-ico risk" aria-hidden="true"></span>
+    <h3>Payment Risk Assessment Agent</h3>
+    <p>Score open invoices for late-payment risk, see what drives each score and get mitigation steps.</p>
+    <span class="status-line" id="status-payment_risk">Checking model…</span>
+  </a>
+  <a class="card agent-card" href="/app/forecast">
+    <span class="agent-ico trend" aria-hidden="true"></span>
+    <h3>Cashflow / Revenue Forecast Agent</h3>
+    <p>Project the coming weeks, detect abnormal periods and receive alerts on declines and stock exposure.</p>
+    <span class="status-line" id="status-forecast">Checking model…</span>
+  </a>
+</div>
+<section class="card"><div class="card-head"><h3>Recent analyses</h3><a href="/app/history" class="link-quiet">View all</a></div><div id="latest"></div></section>
+{% endblock %}

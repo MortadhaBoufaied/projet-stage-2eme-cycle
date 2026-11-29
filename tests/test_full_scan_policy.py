@@ -1,5 +1,5 @@
 import pandas as pd
-from src.smoke_check import credit_data
+from tests.fixtures_data import credit_data
 from src.services.credit_data_quality import validate_credit_dataset
 
 def test_first_and_last_rows_are_scanned():

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><p class="kicker">Administration</p><h1>Model registry</h1>
+<p class="muted">One version per agent is active. Activating another archives the current one. Model files are integrity-checked when loaded.</p></div>
+<div class="segmented" id="task-filter"><button data-task="" class="active">All</button><button data-task="payment_risk">Payment risk</button><button data-task="forecast">Forecast</button></div></div>
+<section class="card"><div class="table-wrap"><table class="data" id="versions"></table></div></section>
+<dialog id="detail" class="dialog"><div class="dialog-body" id="detail-body"></div><form method="dialog"><button class="btn">Close</button></form></dialog>
+{% endblock %}

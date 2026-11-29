@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} · Finance AI</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/js/theme.js"></script>
+</head>
+<body class="{% if user %}with-shell{% else %}bare{% endif %}">
+{% if user %}
+<aside class="sidebar" id="sidebar">
+  <a class="brand" href="/">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span><strong>Finance AI</strong><small>{% if user.role == 'admin' %}Administration{% else %}{{ user.company.name if user.company else 'Workspace' }}{% endif %}</small></span>
+  </a>
+  <nav>
+    {% for href, label, icon in nav %}
+    <a href="{{ href }}" class="nav-link{% if path == href %} active{% endif %}"><span class="ico ico-{{ icon }}" aria-hidden="true"></span>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="sidebar-foot">
+    <a href="/account" class="nav-link{% if path == '/account' %} active{% endif %}"><span class="ico ico-user" aria-hidden="true"></span>{{ user.display_name or user.email }}</a>
+    <button class="nav-link as-button" id="logout"><span class="ico ico-exit" aria-hidden="true"></span>Sign out</button>
+  </div>
+</aside>
+<div class="main">
+  <header class="topbar">
+    <button class="icon-btn menu-toggle" id="menu-toggle" aria-label="Open menu">☰</button>
+    <div class="crumbs">{{ title }}</div>
+    <div class="topbar-actions">
+      <a class="link-quiet" href="/api/docs" target="_blank" rel="noopener">API docs</a>
+      <button class="icon-btn" id="theme-toggle" aria-label="Toggle dark mode">◐</button>
+    </div>
+  </header>
+  <main class="content" id="content" {% if params %}{% for k, v in params.items() %}data-{{ k|replace('_','-') }}="{{ v }}" {% endfor %}{% endif %}>
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% else %}
+{% block bare %}{% endblock %}
+{% endif %}
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="/static/js/core.js"></script>
+<script src="/static/js/charts.js"></script>
+{% if script in ["payment-risk.js", "forecast.js"] %}<script src="/static/js/agent-common.js"></script>{% endif %}
+{% if script %}<script src="/static/js/{{ script }}"></script>{% endif %}
+</body>
+</html>

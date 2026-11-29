@@ -36,9 +36,13 @@ def _load_env(env_path=None, override=False):
 
 _load_env()  # auto-load on import, same as before
 
-ARTIFACTS=ROOT/'artifacts'; ARTIFACTS.mkdir(exist_ok=True)
+# Every runtime write goes under one configurable root so a single Docker
+# volume (or backup) captures users, models, analyses and caches together.
+DATA_ROOT=Path(os.getenv('DATA_ROOT') or (ROOT/'storage')).resolve()
+DATA_ROOT.mkdir(parents=True,exist_ok=True)
+ARTIFACTS=DATA_ROOT/'artifacts'; ARTIFACTS.mkdir(parents=True,exist_ok=True)
 ARTIFACTS_DIR=ARTIFACTS
 PROJECT_ROOT=ROOT
-DB=ROOT/'data'/'platform.db'
+DB=DATA_ROOT/'legacy_platform.db'
 RANDOM_STATE=42
 MAX_UPLOAD_MB=int(os.getenv('MAX_UPLOAD_MB','500'))

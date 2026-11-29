@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head"><div><p class="kicker">Agent</p><h1>Payment Risk Assessment</h1>
+<p class="muted">Estimate the probability that each invoice is paid late, see its main drivers and get a recommended action.</p></div></div>
+<div id="no-model" class="card notice hidden"><h3>No active model yet</h3><p>The platform administrator has not activated a payment-risk model. Check back later.</p></div>
+<div id="agent" class="hidden">
+  <section class="card">
+    <div class="card-head"><h3>Active model</h3><a class="btn small" id="template" href="#">Download empty template</a></div>
+    <p class="muted small" id="model-line"></p>
+    <details><summary>Required columns</summary><div class="table-wrap"><table class="data" id="contract"></table></div></details>
+  </section>
+  <section class="card">
+    <div class="segmented" id="mode"><button data-mode="upload" class="active">Upload a file</button><button data-mode="table">Enter payment history</button></div>
+    <div data-pane="upload">
+      <p class="muted small">One row per invoice. Add a <code>record_type</code> column with <em>History</em> for paid invoices and <em>Current</em> for those to assess; otherwise the latest invoice per customer is assessed.</p>
+      <div class="dropzone" id="dropzone" tabindex="0"><input type="file" id="file" accept=".csv,.xlsx,.xls" hidden><strong>Drop invoices (CSV / Excel)</strong><span>or click to browse</span></div>
+    </div>
+    <div data-pane="table" class="hidden">
+      <p class="muted small">Mark completed invoices as <em>History</em> and the invoice to assess as <em>Current</em>. Keep the same customer number on every row of one customer.</p>
+      <div class="table-wrap"><table class="data editable" id="editor"></table></div>
+      <div class="row-actions"><button class="btn" id="add-row">Add row</button><span class="grow"></span><button class="btn primary" id="assess">Assess current invoices</button></div>
+    </div>
+    <div id="run-status" class="muted"></div>
+    <div id="validation"></div>
+  </section>
+</div>
+{% endblock %}

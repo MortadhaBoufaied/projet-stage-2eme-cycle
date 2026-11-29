@@ -9,16 +9,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Optional, Tuple
 
-# Schema cache storage
-SCHEMA_CACHE_DIR = Path.home() / '.finance_stage' / 'schema_cache'
+from src.config import DATA_ROOT
+
+# Runtime schema files live under DATA_ROOT, not the user's home folder.
+SCHEMA_CACHE_DIR = DATA_ROOT / 'schema' / 'schema_cache'
 SCHEMA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 # Template storage
-TEMPLATE_DIR = Path.home() / '.finance_stage' / 'templates'
+TEMPLATE_DIR = DATA_ROOT / 'schema' / 'templates'
 TEMPLATE_DIR.mkdir(parents=True, exist_ok=True)
 
 # Schema versioning storage
-SCHEMA_VERSIONS_DIR = Path.home() / '.finance_stage' / 'schema_versions'
+SCHEMA_VERSIONS_DIR = DATA_ROOT / 'schema' / 'schema_versions'
 SCHEMA_VERSIONS_DIR.mkdir(parents=True, exist_ok=True)
 
 @dataclass
@@ -34,9 +36,6 @@ class SchemaVersion:
     created_at: str = None
     created_by: str = "admin"
 
-# Schema versioning storage
-SCHEMA_VERSIONS_DIR = Path.home() / '.finance_stage' / 'schema_versions'
-SCHEMA_VERSIONS_DIR.mkdir(parents=True, exist_ok=True)
 
 def get_schema_fingerprint(df: pd.DataFrame) -> str:
     """Create a unique fingerprint based on column structure."""
@@ -783,8 +782,8 @@ def apply_flexible_preprocessing(df: pd.DataFrame, schema: FlexibleSchema) -> pd
 def slm_schema_suggestion(df: pd.DataFrame, sample_size: int = 5, column_meanings: dict | None = None) -> dict:
     column_meanings = {str(k): str(v).strip() for k, v in (column_meanings or {}).items() if str(v).strip()}
     """Use AI to provide intelligent schema suggestions."""
-    endpoint = os.getenv('AI_ENDPOINT', '')
-    model = os.getenv('AI_MODEL', 'qwen2.5:1.5b')
+    endpoint = (os.getenv('AI_ENDPOINT') or os.getenv('SLM_ENDPOINT', ''))
+    model = (os.getenv('AI_MODEL') or os.getenv('SLM_MODEL', 'qwen2.5:1.5b'))
     
     if not endpoint:
         return None

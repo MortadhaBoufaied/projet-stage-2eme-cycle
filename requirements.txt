@@ -1,12 +1,16 @@
-streamlit>=1.41,<1.64
+# Web API and interface
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+python-multipart>=0.0.9
+jinja2>=3.1,<4
+sqlalchemy>=2.0,<3
+pyjwt>=2.8,<3
+# Data and models (pinned: saved joblib models depend on these versions)
 pandas==2.2.3
 numpy==1.26.4
 scikit-learn==1.5.2
 xgboost==2.1.1
 joblib==1.4.2
 openpyxl==3.1.5
-altair==5.4.1
-requests==2.32.3
-pytest==8.3.3
-
 xlrd==2.0.1
+requests==2.32.3

@@ -1,8 +1,13 @@
 services:
   app:
     build: .
-    ports: ["8501:8501"]
+    ports: ["8000:8000"]
     env_file: .env
-    volumes: ["finance_persistent:/app/persistent"]
+    environment:
+      DATA_ROOT: /app/storage
+    volumes:
+      # Users, models, analyses and caches all live here and survive rebuilds.
+      - finance_storage:/app/storage
+    restart: unless-stopped
 volumes:
-  finance_persistent:
+  finance_storage:

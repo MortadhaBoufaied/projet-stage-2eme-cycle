@@ -1,4 +1,10 @@
+[project]
+name = "finance-ai-decision-support"
+version = "2.0.0"
+description = "AI agents for financial decision support in ERP systems (FastAPI)."
+requires-python = ">=3.10"
+
 [tool.pytest.ini_options]
-pythonpath=["."]
-testpaths=["tests"]
-addopts="-q"
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
